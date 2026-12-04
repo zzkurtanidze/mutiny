@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "zzkurtanidze.displays",
+  "name": "Displays",
+  "version": "1.0.0",
+  "author": "zzkurtanidze",
+  "description": "Sage display settings: resolution, refresh rate, scale, rotation, arrangement, mirroring, brightness and night light.",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": { "overlay": "Displays.qml" }
+}

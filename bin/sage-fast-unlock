@@ -1,0 +1,14 @@
+#!/bin/bash
+# Makes the disk-unlock step after the password ~3x faster.
+# Keeps argon2id and the 1 GiB memory cost; lowers only the time cost 11 -> 4.
+set -euo pipefail
+DEV="${1:-$(lsblk -rpno NAME,FSTYPE | awk '$2=="crypto_LUKS"{print $1; exit}')}"   # your encrypted partition
+BK="$HOME/luks-header-backup-$(date +%Y%m%d).img"
+echo "1/2  Backing up the encryption header to $BK"
+sudo cryptsetup luksHeaderBackup "$DEV" --header-backup-file "$BK"
+sudo chown "$USER:" "$BK"; chmod 600 "$BK"
+echo "2/2  Re-wrapping keyslot 0 (enter your disk password when asked)"
+sudo cryptsetup luksConvertKey "$DEV" --key-slot 0 --pbkdf argon2id \
+     --pbkdf-memory 1048576 --pbkdf-parallel 4 --pbkdf-force-iterations 4
+sudo cryptsetup luksDump "$DEV" | grep -iE "pbkdf|time cost|memory|threads"
+echo "Done. Your password is unchanged. Reboot to feel it."

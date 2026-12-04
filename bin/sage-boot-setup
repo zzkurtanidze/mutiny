@@ -1,0 +1,52 @@
+#!/bin/bash
+# sage-boot-setup — one-time, needs your password:
+#   1. Boot menu (Limine): shows for 5 s in Sage colours, with a Windows entry.
+#   2. Startup / disk-password screen (Plymouth) in Sage colours.
+# The previous boot menu config is kept as /boot/limine.conf.bak-sage.
+set -euo pipefail
+[ -f "$HOME/.config/mutiny/machine.env" ] && . "$HOME/.config/mutiny/machine.env"
+CONF=/boot/limine.conf
+# Windows' EFI partition. Set it yourself (lsblk -o NAME,PARTUUID,PARTTYPE) or export WIN_ESP_GUID.
+WIN_ESP_GUID="${WIN_ESP_GUID:?set WIN_ESP_GUID to the PARTUUID of the partition holding EFI/Microsoft/Boot/bootmgfw.efi}"
+LOGO="$HOME/.config/omarchy/themes/sage/plymouth/logo.png"
+
+echo "== Boot menu"
+sudo test -f "$CONF" || { echo "No $CONF found — stopping."; exit 1; }
+sudo cp -n "$CONF" "$CONF.bak-sage"
+tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+sudo cat "$CONF" >"$tmp"
+
+set_key() {  # set_key <key> <value>: replace a top-level "key: value" line, or add it at the top
+  if grep -qE "^$1:" "$tmp"; then sed -i -E "s|^$1:.*|$1: $2|" "$tmp"; else sed -i "1a $1: $2" "$tmp"; fi
+}
+set_key timeout 5
+set_key interface_branding "Omarchy"
+set_key interface_branding_color 9ccfa0
+set_key interface_help_color 9ccfa0
+set_key interface_help_color_bright 9ccfa0
+set_key term_background 0f1110
+set_key backdrop 0f1110
+set_key term_background_bright 1a1f1b
+set_key term_foreground d4d8d2
+set_key term_foreground_bright eef1ec
+set_key term_palette "0f1110;b8908f;9ccfa0;c9c4a0;95a9b5;b9a5a5;94b8b0;d4d8d2"
+set_key term_palette_bright "3a423b;cba3a2;b0c9b1;d8d3b5;aabbc6;ccb8b8;aac9c2;eef1ec"
+
+if grep -qiE "^ */.*windows" "$tmp"; then
+  echo "Windows is already in the boot menu."
+else
+  cat >>"$tmp" <<WIN
+
+/Windows
+    protocol: efi
+    path: guid($WIN_ESP_GUID):/EFI/Microsoft/Boot/bootmgfw.efi
+WIN
+  echo "Added Windows to the boot menu."
+fi
+sudo install -m 0600 -o root -g root "$tmp" "$CONF"
+echo "Boot menu: done (5 s menu, Sage colours)."
+
+echo "== Startup screen"
+omarchy plymouth set '#0f1110' '#9bb89c' "$LOGO"
+echo
+echo "All done. Reboot to see it: pick Omarchy or Windows with the arrow keys, Enter to boot."

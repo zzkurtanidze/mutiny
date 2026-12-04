@@ -1,0 +1,13 @@
+[lock]
+# Black glass card, faint edge at rest, sage while typing.
+background       = "#0f1110"
+background-alpha = 0.55
+text             = "#eef1ec"
+placeholder      = "#5f665f"
+text-error       = "#d98b8b"
+border           = "#3a423b"
+border-active    = "#9ccfa0"
+border-error     = "#d98b8b"
+border-alpha     = 1.0
+selection        = "#9ccfa0"
+selection-alpha  = 0.3

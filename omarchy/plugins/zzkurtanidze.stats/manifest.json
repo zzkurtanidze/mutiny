@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "zzkurtanidze.stats",
+  "name": "Stats",
+  "version": "1.0.0",
+  "author": "zzkurtanidze",
+  "license": "MIT",
+  "description": "Tiny CPU, memory and temperature readout. Click for btop.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Stats",
+    "description": "CPU, memory and temperature as small text",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {},
+    "schema": []
+  }
+}

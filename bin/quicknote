@@ -1,0 +1,11 @@
+#!/bin/bash
+# quicknote [text] — with text: append it to the notes inbox and confirm.
+#                    without:   open the inbox in a small floating nvim window.
+INBOX="$HOME/Documents/notes/inbox.md"
+mkdir -p "${INBOX%/*}"; touch "$INBOX"
+if [[ $# -gt 0 && -n "$*" ]]; then
+  printf -- '- %s  _(%s)_\n' "$*" "$(date '+%d %b %H:%M')" >>"$INBOX"
+  omarchy-notification-send -g 󰠮 "Note saved" "$*" 2>/dev/null
+else
+  exec kitty --class quicknote --title "Quick note" -e nvim + "$INBOX"
+fi

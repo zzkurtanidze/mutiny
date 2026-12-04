@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Pick a project (or any recent folder) and open it as a tmux session.
+command -v sesh >/dev/null || { echo "sesh not installed yet (run ~/restore-staging/setup-system.sh)"; read -r; exit 1; }
+choice=$(sesh list --icons -c -t -z | fzf --ansi --reverse --no-sort --prompt '  project › ' \
+  --pointer '▎' --header 'enter open · ^x recent folders · ^a all' \
+  --color 'bg+:-1,fg+:blue,pointer:blue,prompt:blue,header:bright-black' \
+  --bind 'ctrl-a:reload(sesh list --icons)' --bind 'ctrl-x:reload(sesh list -z --icons)')
+[ -n "$choice" ] && exec sesh connect "$choice"

@@ -1,0 +1,54 @@
+{
+  // Tap Super — Command Bar. Your own keywords are below; type ? in the bar for help.
+  // Opened by tapping Super (bindings.lua), so the plugin binds no key itself.
+  "hotkey": "",
+  "currency": { "home": "GEL", "favorites": ["USD", "EUR"] },
+  "time": { "home": "Asia/Tbilisi", "zones": ["UTC", "Europe/London", "America/New_York", "America/Los_Angeles", "Asia/Tokyo"], "clock24": true },
+  "commands": [
+    // ---- web
+    { "keyword": "g",    "title": "Search Google",   "open": "https://www.google.com/search?q={q}" },
+    { "keyword": "yt",   "title": "Search YouTube",  "open": "https://www.youtube.com/results?search_query={q}" },
+    { "keyword": "gh",   "title": "Search GitHub",   "open": "https://github.com/search?q={q}" },
+    { "keyword": "wiki", "title": "Wikipedia",       "open": "https://en.wikipedia.org/w/index.php?search={q}" },
+    { "keyword": "tr",   "title": "Translate",       "icon": "󰗊", "open": "https://translate.google.com/?sl=auto&tl=en&text={q}" },
+    { "keyword": "ka",   "title": "Translate to Georgian", "icon": "󰗊", "open": "https://translate.google.com/?sl=auto&tl=ka&text={q}" },
+
+    // ---- system
+    { "keyword": "lock",     "title": "Lock screen",      "icon": "󰌾", "run": "omarchy-system-lock" },
+    { "keyword": "sleep",    "title": "Sleep",            "icon": "󰤄", "keywords": "suspend", "run": "systemctl suspend" },
+    { "keyword": "restart",  "title": "Restart computer", "icon": "󰜉", "keywords": "reboot", "run": "omarchy system reboot" },
+    { "keyword": "shutdown", "title": "Shut down",        "icon": "󰐥", "keywords": "power off", "run": "omarchy system shutdown" },
+    { "keyword": "logout",   "title": "Log out",          "icon": "󰍃", "run": "omarchy system logout" },
+    { "keyword": "dnd",      "title": "Do not disturb (toggle)", "icon": "󰂛", "keywords": "focus notifications silence", "run": "omarchy toggle notification silencing" },
+    { "keyword": "night",    "title": "Night light (toggle)",    "icon": "󰖔", "keywords": "nightlight warm", "run": "omarchy toggle nightlight" },
+    { "keyword": "awake",    "title": "Keep awake (toggle)",     "icon": "󰅶", "keywords": "caffeine idle", "run": "omarchy toggle idle" },
+    { "keyword": "display",  "title": "Display mode",            "icon": "󰍹", "keywords": "monitor screen projector", "run": "omarchy-shell shell summon zzkurtanidze.display {}" },
+    { "keyword": "wallpaper","title": "Change wallpaper",        "icon": "󰸉", "keywords": "background", "run": "omarchy theme bg-switcher" },
+    { "keyword": "theme",    "title": "Change theme",            "icon": "󰏘", "run": "omarchy theme switcher" },
+
+    // ---- media (whatever is playing: Spotify, Stremio, browser…)
+    { "keyword": "play",  "title": "Play / pause",   "icon": "󰐎", "keywords": "pause music", "run": "omarchy-shell media playPause" },
+    { "keyword": "next",  "title": "Next track",     "icon": "󰒭", "keywords": "skip music", "run": "omarchy-shell media next" },
+    { "keyword": "prev",  "title": "Previous track", "icon": "󰒮", "keywords": "back music", "run": "omarchy-shell media previous" },
+
+    // ---- clipboard, notes, snippets
+    { "keyword": "clip",  "title": "Clipboard history",  "icon": "󰅍", "keywords": "paste history copied", "run": "omarchy-shell shell toggle zzkurtanidze.clipboard" },
+    { "keyword": "note",  "title": "Quick note (type text to save it, or Enter to open notes)", "icon": "󰠮", "keywords": "notes scratch", "run": "quicknote {q}" },
+    { "keyword": "sn",    "title": "Paste snippet (shrug, regards, code, hello-ka…)", "icon": "󰅪", "keywords": "snippet text expand", "run": "snippet {q}" },
+    { "keyword": "json",  "title": "Format JSON on clipboard",   "icon": "󰘦", "run": "clipfx json" },
+    { "keyword": "jsonmin","title": "Minify JSON on clipboard",  "icon": "󰘦", "run": "clipfx jsonmin" },
+    { "keyword": "b64",   "title": "Base64-encode clipboard",    "icon": "󰘦", "run": "clipfx b64" },
+    { "keyword": "unb64", "title": "Base64-decode clipboard",    "icon": "󰘦", "run": "clipfx unb64" },
+
+    // ---- capture & tools
+    { "keyword": "color",  "title": "Pick a color (copies hex)", "icon": "󰈊", "keywords": "picker eyedropper", "run": "sleep 0.3; hyprpicker -a" },
+    { "keyword": "shot",   "title": "Screenshot (region)",       "icon": "󰹑", "keywords": "screenshot capture", "run": "sleep 0.3; flameshot gui" },
+    { "keyword": "ocr",    "title": "Copy text from screen",     "icon": "󰊄", "keywords": "text extract capture", "run": "sleep 0.3; omarchy capture text" },
+    { "keyword": "qr",     "title": "Scan a QR code on screen",  "icon": "󰐲", "run": "sleep 0.3; omarchy capture qr" },
+    { "keyword": "record", "title": "Screen recording (start/stop)", "icon": "󰑋", "keywords": "video", "run": "omarchy capture screenrecording" },
+    { "keyword": "timer",  "title": "Timer — minutes (e.g. timer 25)", "icon": "󰔛", "keywords": "pomodoro reminder", "run": "omarchy reminder {q} \"Timer done\"" },
+    { "keyword": "remind", "title": "Reminders — show",          "icon": "󰔛", "run": "omarchy reminder show" },
+    { "keyword": "ports",  "title": "Open ports",                "icon": "󰒍", "keywords": "dev server localhost", "run": "omarchy-shell shell summon zzkurtanidze.ports {}" },
+    { "keyword": "dl",     "title": "Downloads folder",          "icon": "󰉍", "run": "nautilus ~/Downloads" }
+  ]
+}

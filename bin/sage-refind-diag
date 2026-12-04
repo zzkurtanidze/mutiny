@@ -1,0 +1,16 @@
+#!/bin/bash
+[ -f "$HOME/.config/mutiny/machine.env" ] && . "$HOME/.config/mutiny/machine.env"
+# Collects rEFInd state into ~/sage-refind-diag.txt, its full log, and any F10 screenshots into ~/sage-refind-shots/
+set -uo pipefail
+T="$HOME/.local/share/sage-refind"; OUT="$HOME/sage-refind-diag.txt"; SH="$HOME/sage-refind-shots"
+sed "s/WIN_ESP_GUID/${WIN_ESP_GUID:?set WIN_ESP_GUID in ~/.config/mutiny/machine.env}/" "$T/refind.conf" | sudo tee /boot/EFI/refind/refind.conf >/dev/null
+mkdir -p "$SH"
+{
+  echo "== files"; sudo find /boot/EFI/refind -maxdepth 3 -printf '%p %s\n'
+  echo; echo "== installed refind.conf"; sudo cat /boot/EFI/refind/refind.conf
+  echo; echo "== refind.log (full)"
+  sudo cat /boot/EFI/refind/refind.log 2>/dev/null | iconv -f UTF-16 -t UTF-8 2>/dev/null
+} > "$OUT" 2>&1
+for f in $(sudo find /boot -maxdepth 1 -iname 'screenshot*.bmp'); do sudo cp "$f" "$SH/"; done
+sudo chown -R "$USER" "$SH"
+echo "Saved $OUT and $(ls "$SH" | wc -l) screenshot(s) in $SH"

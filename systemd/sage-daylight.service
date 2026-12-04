@@ -1,0 +1,6 @@
+[Unit]
+Description=Time-of-day Sage wallpaper
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/sage-daylight

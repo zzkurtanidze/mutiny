@@ -1,0 +1,9 @@
+#!/bin/bash
+# Show the boot menu (Limine's "quiet" mode hides it until a key is pressed).
+set -euo pipefail
+CONF=/boot/limine.conf
+sudo cp "$CONF" "$CONF.bak-quiet"
+sudo sed -i -E 's/^quiet:.*/quiet: no/' "$CONF"
+sudo grep -qE '^quiet:' "$CONF" || sudo sed -i '1a quiet: no' "$CONF"
+echo "Boot menu will now show for 5 seconds with Omarchy and Windows."
+sudo grep -E '^(timeout|quiet):' "$CONF"

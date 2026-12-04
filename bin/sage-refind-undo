@@ -1,0 +1,10 @@
+#!/bin/bash
+# Removes the Sage rEFInd picker and restores the previous boot order and Limine menu.
+set -euo pipefail
+T="$HOME/.local/share/sage-refind"
+n=$(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\* Sage Boot.*/\1/p' | head -1)
+[[ -n $n ]] && sudo efibootmgr -q -b "$n" -B
+[[ -s $T/bootorder.orig ]] && sudo efibootmgr -q -o "$(cat "$T/bootorder.orig")"
+[[ -f /boot/limine.conf.bak-refind ]] && sudo cp /boot/limine.conf.bak-refind /boot/limine.conf
+sudo rm -rf /boot/EFI/refind
+echo "Back to the Limine menu."; efibootmgr | head -4

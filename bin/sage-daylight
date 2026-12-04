@@ -1,0 +1,17 @@
+#!/bin/bash
+# sage-daylight — set the wallpaper for the time of day:
+#   dawn 06–10 · day 10–17 · dusk 17–21 · night 21–06
+# Only acts while a daylight wallpaper (or the original live one) is showing,
+# so a wallpaper you pick by hand is left alone. `sage-daylight --force` overrides.
+D="$HOME/.local/share/sage-daylight"
+h=$((10#$(date +%H)))
+if   (( h >= 6  && h < 10 )); then p=dawn
+elif (( h >= 10 && h < 17 )); then p=day
+elif (( h >= 17 && h < 21 )); then p=dusk
+else p=night; fi
+# Still frames (wallpaper animation off). Use .mp4 here to bring the motion back.
+want="$D/$p.jpg"
+cur=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null)
+if [[ $1 != --force && $cur != "$D/"* && $cur != *"/6-horizon-live.mp4" ]]; then exit 0; fi
+[[ $cur == "$want" ]] && exit 0
+omarchy theme bg set "$want" >/dev/null 2>&1

@@ -1,0 +1,127 @@
+{
+  "bar": {
+    "background": "none",
+    "id": "zzkurtanidze.bar",
+    "layout": {
+      "center": [
+        {
+          "format": "ddd d MMM HH:mm",
+          "formatAlt": "d MMMM 'W'ww yyyy",
+          "id": "zzkurtanidze.clock",
+          "verticalFormat": "HH\n—\nmm"
+        }
+      ],
+      "centerBegin": [
+        {
+          "id": "zzkurtanidze.media"
+        },
+        {
+          "id": "omarchy.indicators"
+        }
+      ],
+      "centerEnd": [
+        {
+          "id": "omarchy.system-update"
+        }
+      ],
+      "left": [
+        {
+          "id": "omarchy.menu"
+        },
+        {
+          "id": "omarchy.workspaces"
+        }
+      ],
+      "right": [
+        {
+          "id": "zzkurtanidze.tray"
+        },
+        {
+          "id": "zzkurtanidze.ports",
+          "maxShown": 0
+        },
+        {
+          "id": "superwhisper.panel"
+        },
+        {
+          "id": "zzkurtanidze.stats"
+        },
+        {
+          "id": "omarchy.keyboard-layout"
+        },
+        {
+          "id": "omarchy.agents"
+        },
+        {
+          "id": "omarchy.bluetooth"
+        },
+        {
+          "id": "omarchy.network"
+        },
+        {
+          "id": "omarchy.audio"
+        },
+        {
+          "id": "omarchy.power"
+        }
+      ],
+      "tray": []
+    },
+    "position": "top"
+  },
+  "dock": {
+    "pinned": [
+      "helium",
+      "kitty",
+      "org.telegram.desktop",
+      "slack",
+      "spotify",
+      "obsidian",
+      "org.gnome.Nautilus"
+    ],
+    "position": "bottom"
+  },
+  "idle": {
+    "lock": 300,
+    "screensaver": 0
+  },
+  "plugins": [
+    {
+      "id": "zzkurtanidze.display"
+    },
+    {
+      "id": "zzkurtanidze.notifications"
+    },
+    {
+      "id": "zzkurtanidze.lock"
+    },
+    {
+      "id": "io.github.saikomantisu.commandbar"
+    },
+    {
+      "id": "zzkurtanidze.switcher"
+    },
+    {
+      "id": "zzwong.stage"
+    },
+    {
+      "id": "zzkurtanidze.clipboard"
+    },
+    {
+      "id": "zzkurtanidze.displays"
+    }
+  ],
+  "version": 1,
+  "disabledPlugins": [
+    "omarchy.notifications",
+    "omarchy.lock",
+    "omarchy.clipboard",
+    "omarchy.media"
+  ],
+  "cloneSourceRestores": [
+    "zzkurtanidze.notifications",
+    "zzkurtanidze.lock",
+    "zzkurtanidze.clipboard",
+    "zzkurtanidze.media"
+  ]
+}

@@ -1,0 +1,25 @@
+#!/bin/bash
+# mutiny-sync — copy your live setup into the mutiny repo, show what changed,
+# and (with --push) commit and push it.   usage: mutiny-sync [--push] ["message"]
+set -euo pipefail
+R="${MUTINY_DIR:-$HOME/mutiny}"
+EX=(--exclude '*.bak*' --exclude '*.orig' --exclude '*.tmp' --exclude '__pycache__')
+cp ~/.config/hypr/{hyprland,bindings,input,frost,looknfeel,monitors,autostart}.lua ~/.config/hypr/hyprsunset.conf "$R/hypr/"
+cp ~/.config/omarchy/shell.json "$R/omarchy/"
+cp ~/.config/omarchy/extensions/{commandbar.json,omarchy-menu.jsonc} "$R/omarchy/extensions/"
+for p in "$R"/omarchy/plugins/*/; do n=$(basename "$p"); rsync -a --delete "${EX[@]}" "$HOME/.config/omarchy/plugins/$n/" "$p"; done
+rsync -a --delete "${EX[@]}" ~/.config/omarchy/themes/sage/ "$R/omarchy/themes/sage/"
+for f in "$R"/bin/*; do n=$(basename "$f"); [ -f "$HOME/.local/bin/$n" ] && cp "$HOME/.local/bin/$n" "$f"; done
+cp ~/.config/tmux/tmux.conf "$R/tmux/"
+for f in "$R"/systemd/*; do cp "$HOME/.config/systemd/user/$(basename "$f")" "$f"; done
+rsync -a "${EX[@]}" ~/.local/share/sage-refind/ "$R/boot/refind/"
+cd "$R"
+# never publish machine ids / personal names
+if git grep -nIiE "gmail|ghp_|gho_|$(. ~/.config/mutiny/machine.env 2>/dev/null; echo "${WIN_ESP_GUID:-__none__}")" -- . >/dev/null 2>&1; then
+  echo "!! something private slipped in:"; git grep -nIiE "gmail|ghp_|gho_|${WIN_ESP_GUID:-__none__}" -- . ; exit 1
+fi
+git add -A; git status --short
+if [ "${1:-}" = "--push" ]; then
+  shift; git diff --cached --quiet && { echo "nothing to save"; exit 0; }
+  git commit -qm "${1:-sync: $(date '+%d %b %Y %H:%M')}" && git push -q && echo "saved & pushed"
+fi

@@ -1,0 +1,16 @@
+#!/bin/bash
+# clipfx <json|jsonmin|b64|unb64|lower|upper|trim> — transform the clipboard in place.
+in=$(wl-paste --no-newline 2>/dev/null | head -c 2000000)
+case "${1:-}" in
+  json)    out=$(jq . <<<"$in" 2>/dev/null) ;;
+  jsonmin) out=$(jq -c . <<<"$in" 2>/dev/null) ;;
+  b64)     out=$(printf %s "$in" | base64 -w0) ;;
+  unb64)   out=$(printf %s "$in" | base64 -d 2>/dev/null) ;;
+  lower)   out=${in,,} ;;
+  upper)   out=${in^^} ;;
+  trim)    out=$(sed 's/^[[:space:]]*//;s/[[:space:]]*$//' <<<"$in") ;;
+  *) exit 1 ;;
+esac
+if [[ -z $out ]]; then omarchy-notification-send -g 󰅍 "Clipboard unchanged" "Couldn't apply \"$1\"" 2>/dev/null; exit 1; fi
+printf %s "$out" | wl-copy
+omarchy-notification-send -g 󰅍 "Clipboard: $1 done" 2>/dev/null

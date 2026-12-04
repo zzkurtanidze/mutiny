@@ -1,0 +1,15 @@
+#!/bin/bash
+# snippet <name> — paste ~/.config/snippets/<name> (a plain text file) into the
+# window you were in. `snippet` alone opens the folder to add your own.
+DIR="$HOME/.config/snippets"
+name=${1:-}
+if [[ -z $name ]]; then exec xdg-open "$DIR"; fi
+[[ $name =~ ^[A-Za-z0-9._-]+$ && -f $DIR/$name ]] || { omarchy-notification-send -g 󰅍 "No snippet \"$name\"" "Add it as a file in ~/.config/snippets" 2>/dev/null; exit 1; }
+wl-copy <"$DIR/$name"
+sleep 0.35   # let the command bar close and focus return to the window
+# Terminals paste with Ctrl+Shift+V, everything else with Ctrl+V.
+if hyprctl activewindow -j | jq -e '.tags // [] | map(sub("\\*$";"")) | index("terminal")' >/dev/null; then
+  wtype -M ctrl -M shift v -m shift -m ctrl
+else
+  wtype -M ctrl v -m ctrl
+fi

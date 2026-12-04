@@ -1,0 +1,5 @@
+*.bak*
+*.orig
+*.tmp
+__pycache__/
+machine.env

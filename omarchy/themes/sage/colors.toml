@@ -1,0 +1,36 @@
+# Sage — near-black with soft, muted green. No orange, no purple.
+mode = "dark"
+
+accent = "#9ccfa0"
+selection = "#243228"
+muted = "#3a423b"
+
+background = "#0f1110"
+dark_background = "#0b0c0b"
+darker_background = "#070807"
+lighter_background = "#181b19"
+
+foreground = "#d4d8d2"
+dark_foreground = "#5f665f"
+light_foreground = "#b8beb6"
+bright_foreground = "#eef1ec"
+
+red = "#b8908f"
+yellow = "#c9c4a0"
+orange = "#b9c09a"
+green = "#9bb89c"
+cyan = "#94b8b0"
+blue = "#95a9b5"
+magenta = "#b9a5a5"
+brown = "#6b7365"
+
+bright_red = "#cba3a2"
+bright_yellow = "#d8d3b5"
+bright_green = "#b0c9b1"
+bright_cyan = "#aac9c2"
+bright_blue = "#aabbc6"
+bright_magenta = "#ccb8b8"
+
+# sage → sea-green gradient on the focused window, faint edge on the rest
+hyprland_active_border = "rgba(9ccfa0ee) rgba(8ccfc0ee) 45deg"
+hyprland_inactive_border = "rgba(ffffff10)"

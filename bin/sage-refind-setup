@@ -1,0 +1,24 @@
+#!/bin/bash
+# Installs a Sage-themed rEFInd picker (Omarchy | Windows as two big cards) in
+# front of Limine. Limine goes back to booting Omarchy silently (press any key
+# while it starts to reach snapshots). Undo: sage-refind-undo
+set -euo pipefail
+[ -f "$HOME/.config/mutiny/machine.env" ] && . "$HOME/.config/mutiny/machine.env"
+T="$HOME/.local/share/sage-refind"
+ESP=/boot; DIR=$ESP/EFI/refind
+pacman -Qq refind >/dev/null 2>&1 || sudo pacman -S --needed --noconfirm refind
+efibootmgr | sed -n 's/^BootOrder: //p' > "$T/bootorder.orig"
+sudo mkdir -p "$DIR/themes/sage"
+sudo install -m 0644 /usr/share/refind/refind_x64.efi "$DIR/refind_x64.efi"
+sed "s/WIN_ESP_GUID/${WIN_ESP_GUID:?set WIN_ESP_GUID in ~/.config/mutiny/machine.env}/" "$T/refind.conf" | sudo tee "$DIR/refind.conf" >/dev/null
+sudo install -m 0644 "$T"/theme/*.png "$DIR/themes/sage/"
+sudo mkdir -p "$DIR/icons" && sudo cp -r /usr/share/refind/icons/. "$DIR/icons/"
+# firmware entry, first in the boot order (Limine stays right behind it)
+if ! efibootmgr | grep -q 'Sage Boot'; then
+  sudo efibootmgr -q -c -d /dev/nvme0n1 -p 5 -L "Sage Boot" -l '\EFI\refind\refind_x64.efi'
+fi
+# Limine: no second menu — boot Omarchy straight away
+sudo cp -n $ESP/limine.conf $ESP/limine.conf.bak-refind
+sudo sed -i -E 's/^timeout:.*/timeout: 1/; s/^quiet:.*/quiet: yes/' $ESP/limine.conf
+echo; efibootmgr | head -4
+echo "Done. Reboot: ← → to pick, Enter to boot."

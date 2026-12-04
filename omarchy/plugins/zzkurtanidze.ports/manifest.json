@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "zzkurtanidze.ports",
+  "name": "Ports",
+  "version": "1.0.0",
+  "author": "zzkurtanidze",
+  "license": "MIT",
+  "description": "Ports your own apps are listening on — dev servers, databases, Docker — with what runs on each.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Ports",
+    "description": "Open ports of your dev servers, databases and containers",
+    "category": "Info",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": { "refreshIntervalSec": 5, "maxShown": 0 },
+    "schema": [
+      { "key": "refreshIntervalSec", "type": "integer", "label": "Refresh interval (seconds)", "min": 2, "max": 120, "step": 1, "defaultValue": 5 },
+      { "key": "maxShown", "type": "integer", "label": "Port numbers shown in the bar", "min": 0, "max": 6, "step": 1, "defaultValue": 0 }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "zzkurtanidze.display",
+  "name": "Display mode",
+  "version": "1.0.0",
+  "author": "zzkurtanidze",
+  "description": "Super + P picker: external only, extend, duplicate, laptop only",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "DisplayMode.qml"
+  }
+}

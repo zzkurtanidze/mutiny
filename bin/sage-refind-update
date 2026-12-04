@@ -1,0 +1,13 @@
+#!/bin/bash
+# Re-copies the Sage rEFInd config, theme images and the stock icons folder
+# (rEFInd falls back to text-only mode if EFI/refind/icons is missing).
+set -euo pipefail
+[ -f "$HOME/.config/mutiny/machine.env" ] && . "$HOME/.config/mutiny/machine.env"
+T="$HOME/.local/share/sage-refind"
+D=/boot/EFI/refind
+sudo mkdir -p "$D/icons" "$D/themes/sage"
+sudo cp -r /usr/share/refind/icons/. "$D/icons/"
+sed "s/WIN_ESP_GUID/${WIN_ESP_GUID:?set WIN_ESP_GUID in ~/.config/mutiny/machine.env}/" "$T/refind.conf" | sudo tee "$D/refind.conf" >/dev/null
+sudo install -m 0644 "$T"/theme/*.png "$D/themes/sage/"
+sudo ls "$D" "$D/themes/sage"
+echo "Updated. Reboot to see it."

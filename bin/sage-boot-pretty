@@ -1,0 +1,28 @@
+#!/bin/bash
+# Sage boot menu: wallpaper with a glass panel, 2x text, sage colours.
+# Undo: sudo cp /boot/limine.conf.bak-pretty /boot/limine.conf
+set -euo pipefail
+CONF=/boot/limine.conf
+IMG="$HOME/.local/share/sage-boot/limine-bg.png"
+sudo cp -n "$CONF" "$CONF.bak-pretty"
+sudo install -m 0644 "$IMG" /boot/sage-boot.png
+tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+sudo cat "$CONF" >"$tmp"
+set_key() { if grep -qE "^$1:" "$tmp"; then sed -i -E "s|^$1:.*|$1: $2|" "$tmp"; else sed -i "1a $1: $2" "$tmp"; fi; }
+set_key wallpaper "boot():/sage-boot.png"
+set_key wallpaper_style stretched
+set_key interface_resolution 1920x1200
+set_key term_font_scale 2x2
+set_key term_margin 480
+set_key term_margin_gradient 0
+set_key term_background ff000000
+set_key term_foreground d4d8d2
+set_key term_foreground_bright 9ccfa0
+set_key term_background_bright 2a3a2c
+set_key interface_branding "omarchy"
+set_key interface_branding_color 0a0c0b   # drawn in the wallpaper instead
+set_key interface_help_hidden yes
+set_key interface_help_color 5f7462
+set_key interface_help_color_bright 9ccfa0
+sudo install -m 0600 -o root -g root "$tmp" "$CONF"
+echo "Done. Reboot to see it."

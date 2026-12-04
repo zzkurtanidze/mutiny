@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the time-of-day wallpaper every 10 minutes
+
+[Timer]
+OnStartupSec=20s
+OnCalendar=*:0/10
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "zzkurtanidze.switcher",
+  "name": "Switcher",
+  "version": "1.0.0",
+  "author": "zzkurtanidze",
+  "license": "MIT",
+  "description": "A simple Mac-style Alt+Tab: a row of app icons, most recent first. Hold Alt, tap Tab, let go.",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": { "overlay": "Switcher.qml" }
+}

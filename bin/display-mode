@@ -1,0 +1,87 @@
+#!/bin/bash
+# display-mode — choose how the laptop screen and an external monitor are used.
+#
+#   display-mode external   only the external monitor (laptop screen off)  ← default
+#   display-mode extend     both screens, side by side
+#   display-mode mirror     external shows the same as the laptop
+#   display-mode laptop     only the laptop screen (external off)
+#   display-mode next       cycle to the next mode (Super + P)
+#   display-mode auto       external-only when an external monitor is plugged in
+#   display-mode            print the current mode
+#
+# Built on Omarchy's own toggles, so its safety net still applies: if the
+# external monitor is unplugged while the laptop screen is off, Omarchy turns
+# the laptop screen back on.
+
+set -u
+TOGGLES="$HOME/.local/state/omarchy/toggles/hypr"
+EXT_OFF="$TOGGLES/external-monitor-disable.lua"
+MODES=(external extend mirror laptop)
+
+internal() { omarchy-hyprland-monitor-laptop; }
+external() {
+  hyprctl monitors all -j | jq -r '.[] | select(.name | test("^(eDP|LVDS|DSI)-") | not) | select(.name != "FALLBACK") | .name' | head -n 1
+}
+notify() { omarchy-notification-send -g 󰍹 "$1" 2>/dev/null || notify-send "Display" "$1"; }
+
+current() {
+  if [[ -f $EXT_OFF ]]; then echo laptop
+  elif omarchy-hyprland-toggle-enabled internal-monitor-mirror; then echo mirror
+  elif omarchy-hyprland-toggle-enabled internal-monitor-disable; then echo external
+  else echo extend
+  fi
+}
+
+clear_ext_off() {
+  if [[ -f $EXT_OFF ]]; then rm -f "$EXT_OFF"; omarchy-restart-hyprctl; fi
+}
+
+apply() {
+  local ext; ext=$(external)
+  if [[ -z $ext ]]; then
+    clear_ext_off
+    omarchy-hyprland-monitor-internal on >/dev/null 2>&1
+    notify "No external monitor connected"
+    return 1
+  fi
+  case "$1" in
+  external)
+    clear_ext_off
+    omarchy-hyprland-monitor-internal-mirror off >/dev/null 2>&1
+    omarchy-hyprland-monitor-internal off >/dev/null 2>&1
+    notify "External monitor only" ;;
+  extend)
+    clear_ext_off
+    omarchy-hyprland-monitor-internal-mirror off >/dev/null 2>&1
+    omarchy-hyprland-monitor-internal on >/dev/null 2>&1
+    omarchy-restart-hyprctl
+    notify "Extended: both screens" ;;
+  mirror)
+    clear_ext_off
+    omarchy-hyprland-monitor-internal-mirror on >/dev/null 2>&1
+    notify "Mirrored: same picture on both" ;;
+  laptop)
+    [[ $ext =~ ^[A-Za-z0-9._-]+$ ]] || exit 1
+    omarchy-hyprland-monitor-internal-mirror off >/dev/null 2>&1
+    omarchy-hyprland-monitor-internal on >/dev/null 2>&1
+    mkdir -p "$TOGGLES"
+    printf 'hl.monitor({ output = "%s", disabled = true })\n' "$ext" >"$EXT_OFF"
+    omarchy-restart-hyprctl
+    notify "Laptop screen only" ;;
+  esac
+}
+
+case "${1:-}" in
+"") current ;;
+next)
+  cur=$(current)
+  for i in "${!MODES[@]}"; do [[ ${MODES[$i]} == "$cur" ]] && break; done
+  apply "${MODES[$(((i + 1) % ${#MODES[@]}))]}" ;;
+auto)
+  # A newly plugged external monitor (or a fresh login with one attached)
+  # always starts in external-only mode.
+  [[ -n $(external) ]] && [[ $(current) != external ]] && apply external
+  exit 0 ;;
+external | extend | mirror | laptop) apply "$1" ;;
+*) sed -n '2,12p' "$0"; exit 1 ;;
+esac
