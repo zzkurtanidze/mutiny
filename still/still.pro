@@ -1,0 +1,9 @@
+TEMPLATE = app
+TARGET = still
+QT = core gui qml quick dbus
+CONFIG += c++20 release warn_on
+INCLUDEPATH += src
+HEADERS += src/editor.h src/shell.h src/theme.h
+SOURCES += src/main.cpp src/editor.cpp src/shell.cpp src/theme.cpp
+RESOURCES += src/resources.qrc
+LIBS += -lLayerShellQtInterface

@@ -42,7 +42,7 @@
 
     // ---- capture & tools
     { "keyword": "color",  "title": "Pick a color (copies hex)", "icon": "󰈊", "keywords": "picker eyedropper", "run": "sleep 0.3; hyprpicker -a" },
-    { "keyword": "shot",   "title": "Screenshot (region)",       "icon": "󰹑", "keywords": "screenshot capture", "run": "sleep 0.3; flameshot gui" },
+    { "keyword": "shot",   "title": "Screenshot (region)",       "icon": "󰹑", "keywords": "screenshot capture", "run": "~/.local/bin/still --delay 400" },
     { "keyword": "ocr",    "title": "Copy text from screen",     "icon": "󰊄", "keywords": "text extract capture", "run": "sleep 0.3; omarchy capture text" },
     { "keyword": "qr",     "title": "Scan a QR code on screen",  "icon": "󰐲", "run": "sleep 0.3; omarchy capture qr" },
     { "keyword": "record", "title": "Screen recording (start/stop)", "icon": "󰑋", "keywords": "video", "run": "omarchy capture screenrecording" },

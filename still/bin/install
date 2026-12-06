@@ -1,0 +1,10 @@
+#!/bin/bash
+# Installs for this user only, without a password. "bin/install remove" undoes it.
+set -e
+cd "$(dirname "$0")/.."
+app=~/.local/bin/still entry=~/.local/share/applications/still.desktop icon=~/.local/share/icons/hicolor/scalable/apps/still.svg
+if [ "$1" = remove ]; then rm -f "$app" "$entry" "$icon"; exit; fi
+bin/build > /dev/null
+install -Dm755 build/still "$app.new" && mv "$app.new" "$app"
+install -Dm644 still.svg "$icon"
+mkdir -p "${entry%/*}" && sed "s|@BIN@|$app|" still.desktop > "$entry"

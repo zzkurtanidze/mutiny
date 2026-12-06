@@ -49,8 +49,9 @@ o.bind("SUPER + Super_L", "Command bar (tap Super)", "omarchy-shell shell toggle
 o.rebind("SUPER + SLASH", "Keybindings", "omarchy-menu-keybindings")
 o.bind("SUPER + CTRL + SLASH", "Monitor scaling up", "omarchy-hyprland-monitor-scaling up")
 
--- Super + Shift + S: Flameshot area capture (replaces the Google Maps webapp key)
-o.rebind("SUPER + SHIFT + S", "Screenshot (Flameshot)", "flameshot gui")
+-- Alt + Shift + S and Super + Shift + S: screenshot with still
+o.bind("ALT + SHIFT + S", "Screenshot", os.getenv("HOME") .. "/.local/bin/still")
+o.rebind("SUPER + SHIFT + S", "Screenshot", os.getenv("HOME") .. "/.local/bin/still")
 
 -- Super + G: float ⇄ tile the focused window.  Super + M: fullscreen toggle.
 o.rebind("SUPER + G", "Toggle window floating/tiling", hl.dsp.window.float({ action = "toggle" }))

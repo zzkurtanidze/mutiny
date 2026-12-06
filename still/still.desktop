@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=still
+Comment=take a screenshot and draw on it
+Exec=@BIN@ gui --delay 400
+Icon=still
+Categories=Utility;Graphics;
+Keywords=screenshot;capture;screen;annotate;ocr;
+Actions=later;screen;history;
+
+[Desktop Action later]
+Name=in 5 seconds
+Exec=@BIN@ gui --delay 5000
+
+[Desktop Action screen]
+Name=whole screen
+Exec=@BIN@ screen --delay 400
+
+[Desktop Action history]
+Name=recent screenshots
+Exec=@BIN@ history

@@ -71,3 +71,6 @@ require("hypr.frost")
 
 -- Quick note scratchpad (Command Bar: "note")
 o.window("^quicknote$", { float = true, center = true, size = { 900, 560 } })
+
+-- Never lock the screen while Stremio is the focused window.
+o.window("^com\\.stremio\\.Stremio$", { idle_inhibit = "focus" })

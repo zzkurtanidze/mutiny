@@ -13,10 +13,13 @@ for f in "$R"/bin/*; do n=$(basename "$f"); [ -f "$HOME/.local/bin/$n" ] && cp "
 cp ~/.config/tmux/tmux.conf "$R/tmux/"
 for f in "$R"/systemd/*; do cp "$HOME/.config/systemd/user/$(basename "$f")" "$f"; done
 rsync -a "${EX[@]}" ~/.local/share/sage-refind/ "$R/boot/refind/"
+if [ -d ~/Work/still ]; then rsync -a --delete "${EX[@]}" --exclude /.git --exclude /build ~/Work/still/ "$R/still/"; fi
 cd "$R"
-# never publish machine ids / personal names
-if git grep -nIiE "gmail|ghp_|gho_|$(. ~/.config/mutiny/machine.env 2>/dev/null; echo "${WIN_ESP_GUID:-__none__}")" -- . >/dev/null 2>&1; then
-  echo "!! something private slipped in:"; git grep -nIiE "gmail|ghp_|gho_|${WIN_ESP_GUID:-__none__}" -- . ; exit 1
+# never publish machine ids / personal names. new files are checked too.
+# the brackets keep this line from matching itself.
+WIN_ESP_GUID=$(. ~/.config/mutiny/machine.env 2>/dev/null; echo "${WIN_ESP_GUID:-}")
+if git grep --untracked -nIiE "[g]mail|[g]hp_|[g]ho_${WIN_ESP_GUID:+|$WIN_ESP_GUID}" -- .; then
+  echo "!! something private slipped in, see above"; exit 1
 fi
 git add -A; git status --short
 if [ "${1:-}" = "--push" ]; then

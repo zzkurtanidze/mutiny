@@ -1,0 +1,10 @@
+TEMPLATE = app
+TARGET = still_tests
+QT = core gui qml quick dbus testlib
+CONFIG += c++20 testcase no_testcase_installs
+DEFINES += QT_NO_DEPRECATED_WARNINGS
+INCLUDEPATH += ../src
+HEADERS += ../src/editor.h ../src/shell.h ../src/theme.h
+SOURCES += still_tests.cpp ../src/editor.cpp ../src/shell.cpp ../src/theme.cpp
+RESOURCES += ../src/resources.qrc
+LIBS += -lLayerShellQtInterface

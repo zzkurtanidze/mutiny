@@ -1,0 +1,19 @@
+#!/bin/bash
+# Runs without a display. Fake tools and a temporary home keep it away from
+# the real screen, clipboard, notifications, files and network.
+set -e
+cd "$(dirname "$0")/.."
+mkdir -p build/tests && cd build/tests
+qmake6 ../../tests/still_tests.pro > /dev/null
+nice -n 19 make -j"${JOBS:-2}" 2>&1 | grep -E 'error|warning: unused' -A4 || true
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T"/{bin,home,run}; chmod 700 "$T/run"
+fake() { printf '#!/bin/bash\n%s\n' "$2" > "$T/bin/$1"; chmod +x "$T/bin/$1"; }
+fake grim 'cat "$FAKE/screen.ppm"'
+fake hyprctl '[ "$1" = monitors ] && echo "[{\"name\":\"fake\",\"focused\":true}]" || echo "int: 14"'
+fake wl-copy 'echo "$2" > "$FAKE/clip.type"; cat > "$FAKE/clip"'
+fake notify-send 'echo "$@" >> "$FAKE/notes"'
+fake curl 'cat > "$FAKE/sent"; echo "{\"data\":{\"link\":\"https://i.imgur.com/x.png\",\"deletehash\":\"abc\"}}"'
+env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE FAKE="$T" PATH="$T/bin:/usr/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" \
+  XDG_CACHE_HOME="$T/home/.cache" XDG_DATA_HOME="$T/home/.local/share" XDG_STATE_HOME="$T/home/.local/state" XDG_RUNTIME_DIR="$T/run" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
+  QT_QPA_PLATFORMTHEME=generic QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 SHOTS="$SHOTS" QT_LOGGING_RULES="qt.qpa.*=false" QTEST_DISABLE_STACK_DUMP=1 nice -n 19 prlimit --core=1:1 ./still_tests "$@"

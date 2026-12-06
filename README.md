@@ -13,6 +13,7 @@ named after mutiny, the little company in *halt and catch fire*. a few friends i
 - **sage** — a soft green theme with frosted glass
 - **daylight** — the wallpaper changes with the time of day
 - **clipboard** — a shelf of everything you copied, images too, with vim keys
+- **still** — screenshots you can draw on, pin, blur, or copy the text out of. [more](still)
 - **displays** — resolution, refresh rate, scale, rotation, brightness, in one small window
 - **alt tab** — a simple row of your open apps
 - **gestures** — swipe between workspaces, swipe up for an overview
@@ -44,6 +45,7 @@ the boot picker is optional. set `WIN_ESP_GUID` in `~/.config/mutiny/machine.env
 |---|---|
 | `alt tab` | switch apps |
 | `alt shift h` | clipboard |
+| `alt shift s` | screenshot |
 | `super ctrl d` | displays |
 | `super ctrl ↑` | overview |
 | tap `super` | command bar |
