@@ -49,6 +49,6 @@
     { "keyword": "timer",  "title": "Timer — minutes (e.g. timer 25)", "icon": "󰔛", "keywords": "pomodoro reminder", "run": "omarchy reminder {q} \"Timer done\"" },
     { "keyword": "remind", "title": "Reminders — show",          "icon": "󰔛", "run": "omarchy reminder show" },
     { "keyword": "ports",  "title": "Open ports",                "icon": "󰒍", "keywords": "dev server localhost", "run": "omarchy-shell shell summon zzkurtanidze.ports {}" },
-    { "keyword": "dl",     "title": "Downloads folder",          "icon": "󰉍", "run": "nautilus ~/Downloads" }
+    { "keyword": "dl",     "title": "Downloads folder",          "icon": "󰉍", "run": "~/.local/bin/files ~/Downloads" }
   ]
 }

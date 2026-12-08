@@ -13,7 +13,9 @@ for f in "$R"/bin/*; do n=$(basename "$f"); [ -f "$HOME/.local/bin/$n" ] && cp "
 cp ~/.config/tmux/tmux.conf "$R/tmux/"
 for f in "$R"/systemd/*; do cp "$HOME/.config/systemd/user/$(basename "$f")" "$f"; done
 rsync -a "${EX[@]}" ~/.local/share/sage-refind/ "$R/boot/refind/"
-if [ -d ~/Work/still ]; then rsync -a --delete "${EX[@]}" --exclude /.git --exclude /build ~/Work/still/ "$R/still/"; fi
+for a in still files settings; do
+  if [ -d ~/Work/$a ]; then rsync -a --delete "${EX[@]}" --exclude /.git --exclude /build ~/Work/$a/ "$R/$a/"; fi
+done
 cd "$R"
 # never publish machine ids / personal names. new files are checked too.
 # the brackets keep this line from matching itself.

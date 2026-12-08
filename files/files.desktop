@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=files
+Comment=your files, from the keyboard
+Exec=@BIN@ %u
+Icon=local.files
+Categories=System;FileTools;FileManager;
+Keywords=folder;browse;explorer;finder;nautilus;
+MimeType=inode/directory;
+StartupWMClass=local.files

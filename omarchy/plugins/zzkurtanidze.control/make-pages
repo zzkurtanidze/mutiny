@@ -1,0 +1,128 @@
+#!/usr/bin/python3 -I
+"""Makes the pages in pages/ from Omarchy's own panels: the same code, with the window
+around it swapped for a page inside control. Run again after an Omarchy update to get its
+changes, then: omarchy restart shell"""
+import os, re, shutil
+
+FROM = "/usr/share/omarchy/shell/plugins/panels"
+TO = os.path.join(os.path.dirname(os.path.realpath(__file__)), "pages")
+
+
+def swap(text, old, new, count):
+    if text.count(old) != count:
+        raise SystemExit(f"omarchy changed this panel: {old!r} is there {text.count(old)} times, not {count}. pages left as they were")
+    return text.replace(old, new)
+
+
+# Our own controls in place of Omarchy's (they take the same properties), and the list's
+# spacing: 11 in from the side, 20 for an icon, 11 more to the text.
+CONTROLS = {"ToggleSwitch": "ControlSwitch", "CursorSurface": "ControlSurface", "PanelSlider": "ControlSlider", "Button": "ControlPill", "TextField": "ControlField",
+            "PanelActionButton": "ControlAction", "PanelSectionHeader": "ControlHeading", "PanelSeparator": "ControlLine"}
+GREEN = "Commons.Color.accent"
+
+
+def restyle(name, s):
+    for old, new in CONTROLS.items():
+        s = re.sub(rf"(^ *|: ){old} \{{", rf"\1{new} {{", s, flags=re.M)
+    cut = s.index("\n  ControlPageHost {\n")
+    top, s = s[:cut], re.sub(r"^ *//.*\n", "", s[cut:], flags=re.M)
+
+    def sub(pattern, new, count):
+        nonlocal s
+        s, n = re.subn(pattern, new, s, flags=re.M)
+        if n != count:
+            raise SystemExit(f"omarchy changed the {name} panel: {pattern!r} matched {n} times, not {count}. pages left as they were")
+
+    # The title line.
+    sub(r"Math\.max\(heroIcon\.implicitHeight", "Math.max(Style.space(40), heroIcon.implicitHeight", 1)
+    sub(r"font\.pixelSize: Style\.font\.display$", "font.pixelSize: Style.space(16)\nwidth: Style.space(20)\nhorizontalAlignment: Text.AlignHCenter\nanchors.leftMargin: Style.space(42)", 1)
+    sub(r"anchors\.leftMargin: Style\.space\(14\)", "anchors.leftMargin: Style.space(11)", 1)
+    sub(r"font\.pixelSize: Style\.font\.title\n( *)font\.bold: true", "font.pixelSize: Style.space(13)", 1)
+    s = s.replace("font.letterSpacing: 1.2\n", "").replace("font.bold: true\n", "")
+    s = re.sub(r"font\.bold: \w+\.isActive\n", "", s)
+    sub(r"^( *)spacing: Style\.space\(1[24]\)$", r"\1spacing: Style.space(8)", 1)
+    if name in ("bluetooth", "audio"):
+        sub(r"(id: powerSwitch\n)", r"\1anchors.rightMargin: Style.space(5)\n", 1)
+        sub(r"(id: hero(Status|Label)\n)", r"\1visible: false\n", 1)
+
+    if name == "network":
+        sub(r"(id: heroActions\n)", r"\1anchors.rightMargin: Style.space(5)\n", 1)
+        sub(r"root\.connectionPhrase\.toLowerCase\(\)", '""', 2)
+        sub(r"fontSize: Style\.font\.subtitle \* 1\.5\n", "", 2)
+        sub(r"(visible: !!root\.info\.iface\n)", r"\1leftPadding: Style.space(11)\nbottomPadding: Style.space(4)\n", 1)
+        sub(r"(GridLayout \{\n *width: parent\.width)", r"\1 - Style.space(22)", 1)
+        sub(r"(id: (dns|band)Row\n)", r"\1leftPadding: Style.space(11)\nrightPadding: Style.space(11)\n", 2)
+        sub(r"\(width - spacing \*", "(width - Style.space(22) - spacing *", 2)
+        sub(r"(id: bandAutoRow\n)", r"\1anchors.rightMargin: Style.space(8)\n", 1)
+        sub(r"^( *text: provider === .*) : provider$", r"\1 : provider.toLowerCase()", 1)
+        sub(r"Style\.space\(240\)\)\n( *)spacing: Style\.space\(4\)", r"Style.space(288))\n\1spacing: 0", 1)
+        sub(r"(id: networkIcon\n)", r"\1width: Style.space(20)\nhorizontalAlignment: Text.AlignHCenter\n", 1)
+        sub(r"implicitHeight: Math\.max\(networkIcon\.implicitHeight(.*)\) \+ Style\.spacing\.rowPaddingX$", r"implicitHeight: Math.max(Style.space(36), Math.max(networkIcon.implicitHeight\1) + Style.space(8))", 1)
+        sub(r"if \(isConnected\) return root\.bar\.foreground", f"if (isConnected) return {GREEN}", 1)
+        sub(r"(component InfoValue: Text \{\n)", r"\1font.capitalization: Font.AllLowercase\n", 1)
+    if name == "bluetooth":
+        sub(r"(id: deviceIcon\n)", r"\1width: Style.space(20)\nhorizontalAlignment: Text.AlignHCenter\n", 1)
+        sub(r"implicitHeight: rowContent\.implicitHeight \+ Style\.spacing\.rowPaddingX", "implicitHeight: Math.max(Style.space(36), rowContent.implicitHeight + Style.space(8))", 1)
+        sub(r"if \(isConnected\) return root\.bar\.foreground", f"if (isConnected) return {GREEN}", 1)
+        sub(r"spacing: Style\.space\(10\)", "spacing: 0", 3)
+        sub(r"(visible: root\.connectedDevices\.length === 0 && root\.scrollRows\.length === 0\n)", r"\1leftPadding: Style.space(11)\nbottomPadding: Style.space(6)\n", 1)
+    if name in ("network", "bluetooth"):
+        s = s.replace("argin: Style.space(10)\n", "argin: Style.space(11)\n")
+        sub(r"ScrollBar \{ policy: ScrollBar\.AsNeeded \}", "ControlScroll {}", 1)
+    if name == "audio":
+        sub(r'root\.low\("audio\.title"\)', '"sound"', 1)
+        s = s.replace("argin: Style.space(6)\n", "argin: Style.space(11)\n").replace("Style.space(22)", "Style.space(20)").replace("spacing: Style.space(8)\n\n      Text", "spacing: Style.space(11)\n\n      Text")
+        sub(r"(text: root\.(sink|source)Glyph\((\w+)\.node\)\n *color: )root\.bar\.foreground", rf"\1\3.isActive ? {GREEN} : root.bar.foreground", 2)
+        sub(r"- Style\.space\(20\) - Style\.space\(8\)", "- Style.space(31)", 2)
+        sub(r"height: Math\.max\(Style\.space\(5\), Style\.spacing\.xs\)", "height: Style.space(3)\nradius: height / 2", 1)
+        sub(r"(inputPeakMonitor\.peak\)\)\n *color: )root\.bar\.foreground", rf"\1Qt.darker({GREEN}, 1.28)\nradius: height / 2", 1)
+        sub(r"spacing: Style\.space\(8\)(\n\n *Text \{\n *id: streamMuteIcon)", r"spacing: Style.space(11)\1", 1)
+        sub(r"streamPct\.width - Style\.space\(16\)", "streamPct.width - Style.space(22)", 1)
+        s = s.replace("root.bar.foreground, 0.18", "root.bar.foreground, 0.08")
+    if name == "power":
+        sub(r"(id: heroStatus\n)", r"\1visible: text !== '' && !root.rotatingPhrases\n", 1)
+        sub(r"font\.pixelSize: Style\.font\.displayLarge\n", "font.pixelSize: Style.space(13)\nanchors.rightMargin: Style.space(11)\n", 1)
+        sub(r"implicitHeight: Style\.space\(8\)$", "implicitHeight: Style.space(5)", 1)
+        sub(r"(id: barTrack\n *anchors\.fill: parent\n)", r"\1anchors.leftMargin: Style.space(11)\nanchors.rightMargin: Style.space(11)\n", 1)
+        sub(r"color: root\.batteryFillColor", f"color: Qt.colorEqual(root.batteryFillColor, root.bar.foreground) ? {GREEN} : root.batteryFillColor", 1)
+        sub(r"(visible: root\.batteryInfo\.percentage !== undefined\n)", r"\1leftPadding: Style.space(11)\ntopPadding: Style.space(4)\nbottomPadding: Style.space(4)\n", 1)
+        sub(r"\(parent\.width - parent\.spacing\) / 2", "(parent.width - Style.space(22) - parent.spacing) / 2", 2)
+        sub(r"(id: profileRow\n)", r"\1leftPadding: Style.space(11)\nrightPadding: Style.space(11)\n", 1)
+        sub(r"\(width - spacing \*", "(width - Style.space(22) - spacing *", 1)
+        sub(r"text: Model\.profileLabel\(modelData, root\.low\)", 'text: Model.profileLabel(modelData, root.low).toLowerCase().replace("-", " ")', 1)
+    for old, size in (("bodySmall", 12), ("body", 13), ("caption", 12), ("title", 16), ("heading", 16), ("subtitle", 14)):
+        s = re.sub(rf"Style\.font\.{old}\b", f"Style.space({size})", s)
+    # What our controls decide for themselves.
+    s = re.sub(r"^ *(horizontalPadding|verticalPadding|bordered|iconSize|fill|currentFill): .*\n", "", s, flags=re.M)
+    if name in ("network", "power"):
+        s = re.sub(r"^ *fontSize: .*\n", "", s, flags=re.M)
+    return top + s
+
+
+made = {}
+for name in ("network", "bluetooth", "audio", "power"):
+    s = open(f"{FROM}/{name}/Panel.qml").read()
+    s = swap(s, "\nPanel {\n", "\nControlPage {\n", 1)
+    s = swap(s, "\n  KeyboardPanel {\n", "\n  ControlPageHost {\n", 1)
+    s = re.sub(r"\n\n?(?=ControlPage \{)", '\nimport "../../base"\n\n', s, count=1)
+    # A click in the bar opens the list, whichever icon it was.
+    a = s.index("\n  BarIconButton {\n"); b = s.index("\n  }\n", a)
+    button = s[a:b]
+    if name == "network":
+        button = swap(button, "if (root.opened) root.close()", "if (true) root.barClicked()", 1)
+    else:
+        button = swap(button, "else root.toggle()", "else root.barClicked()", 1)
+    s = s[:a] + button + s[b:]
+    if name == "network":  # the qr code and the speed test have windows of their own
+        s = swap(s, "\n    controller.hide()\n", "\n    root.leave()\n", 2)
+    if name == "bluetooth":
+        s = swap(s, "bar.moduleWidgets(moduleName)", "root.siblings()", 2)
+    # The look of the rest of the system: lowercase, and green sliders.
+    s = s.replace("Commons.I18n.t(", "root.low(").replace("Commons.I18n.t,", "root.low,").replace("Commons.I18n.t)", "root.low)").replace(".toUpperCase()", ".toLowerCase()")
+    s = restyle(name, s)
+    made[name] = s
+for name, s in made.items():
+    os.makedirs(f"{TO}/{name}", exist_ok=True)
+    open(f"{TO}/{name}/{name.capitalize()}Page.qml", "w").write("// Made by make-pages from Omarchy's panel. Do not edit.\n" + s)
+    shutil.copyfile(f"{FROM}/{name}/Model.js", f"{TO}/{name}/Model.js")
+print("made", ", ".join(made))

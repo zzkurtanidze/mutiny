@@ -25,5 +25,5 @@ local omarchy_gdk_scale = 1
 hl.env("GDK_SCALE", tostring(omarchy_gdk_scale))
 
 -- displays app: begin (written by the Displays app; edit there)
-hl.monitor({ output = "eDP-1", mode = "1920x1200@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 1 })
+hl.monitor({ output = "eDP-1", mode = "1920x1200@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 0 })
 -- displays app: end

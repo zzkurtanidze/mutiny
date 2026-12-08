@@ -950,7 +950,11 @@ Item {
     // One copy per monitor, some of which may not be drawn. See
     // BarModel.pickPanelSlot for which one a hotkey acts on.
     var chosen = BarModel.pickPanelSlot(candidates, focusedScreenName())
-    return chosen ? chosen.activeItem : null
+    if (chosen) return chosen.activeItem
+    // Wi-fi, bluetooth, sound and battery are pages in control now.
+    if (id === "zzkurtanidze.control") return null
+    var control = findPanelWidget("zzkurtanidze.control")
+    return control && control.routes && control.routes[id] ? control.routes[id] : null
   }
 
   function summonBarWidget(pluginId) {
@@ -2853,7 +2857,8 @@ Item {
       // Ahead of bar: a widget can start laying itself out the moment it has
       // a bar, as the indicators do by reporting which are already active.
       if ("fixedEdge" in target) target.fixedEdge = fixedEdge
-      if ("bar" in target) target.bar = firstParty
+      // Control holds Omarchy's own panels, which need the real bar.
+      if ("bar" in target) target.bar = firstParty || moduleName === "zzkurtanidze.control"
         ? root : root.pluginBarApiFor(pluginApiId, moduleName, registered)
       if ("moduleName" in target) target.moduleName = moduleName
       if ("settings" in target) target.settings = moduleSettings

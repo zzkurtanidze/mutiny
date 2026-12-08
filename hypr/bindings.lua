@@ -53,6 +53,23 @@ o.bind("SUPER + CTRL + SLASH", "Monitor scaling up", "omarchy-hyprland-monitor-s
 o.bind("ALT + SHIFT + S", "Screenshot", os.getenv("HOME") .. "/.local/bin/still")
 o.rebind("SUPER + SHIFT + S", "Screenshot", os.getenv("HOME") .. "/.local/bin/still")
 
+-- fling and murmur are programs of their own, so their keys are only there when they are.
+local function installed(name)
+  local file = io.open(os.getenv("HOME") .. "/.local/bin/" .. name, "r")
+  if file then file:close() end
+  return file ~= nil
+end
+-- Alt + Shift + T: screen on the last TV, or off again (fling)
+if installed("fling") then o.bind("ALT + SHIFT + T", "Screen on the TV", os.getenv("HOME") .. "/.local/bin/fling go") end
+if installed("murmur") then o.bind("ALT + SHIFT + D", "Dictate while talking", os.getenv("HOME") .. "/.local/bin/murmur") end
+-- Control: Super + N (N is next to j k h l, which move in it), and Alt + Shift + C as before.
+-- Super + Ctrl + N / A / B go straight to its wi-fi, sound and bluetooth pages.
+o.bind("SUPER + N", "Control", { panel = "zzkurtanidze.control" })
+o.bind("ALT + SHIFT + C", "Control", { panel = "zzkurtanidze.control" })
+o.bind("ALT + SHIFT + F", "Files", os.getenv("HOME") .. "/.local/bin/files")
+o.rebind("SUPER + SHIFT + F", "Files", os.getenv("HOME") .. "/.local/bin/files")
+o.rebind("SUPER + ALT + SHIFT + F", "Files (cwd)", os.getenv("HOME") .. [[/.local/bin/files "$(omarchy-cmd-terminal-cwd)"]])
+
 -- Super + G: float ⇄ tile the focused window.  Super + M: fullscreen toggle.
 o.rebind("SUPER + G", "Toggle window floating/tiling", hl.dsp.window.float({ action = "toggle" }))
 o.rebind("SUPER + M", "Full screen", hl.dsp.window.fullscreen({ mode = "fullscreen" }))

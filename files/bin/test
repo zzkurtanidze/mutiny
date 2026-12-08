@@ -1,0 +1,13 @@
+#!/bin/bash
+# Runs without a display, in a temporary home, away from the real files, trash and clipboard.
+set -e
+cd "$(dirname "$0")/.."
+mkdir -p build/tests && cd build/tests
+qmake6 ../../tests/files_tests.pro > /dev/null
+rm -f files_tests
+nice -n 19 make -j"${JOBS:-2}" 2>&1 | grep -E 'error|warning: unused' -A4 || true
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T"/{bin,home/.local/share,run}; chmod 700 "$T/run"
+env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE FAKE="$T" PATH="$T/bin:/usr/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" \
+  XDG_CACHE_HOME="$T/home/.cache" XDG_DATA_HOME="$T/home/.local/share" XDG_STATE_HOME="$T/home/.local/state" XDG_RUNTIME_DIR="$T/run" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
+  QT_QPA_PLATFORMTHEME=generic QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_FORCE_STDERR_LOGGING=1 SHOTS="$SHOTS" QT_LOGGING_RULES="qt.qpa.*=false" QTEST_DISABLE_STACK_DUMP=1 nice -n 19 prlimit --core=1:1 ./files_tests "$@"

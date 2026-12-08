@@ -1,0 +1,21 @@
+#!/bin/bash
+# Installs for this user only, without a password. "bin/install remove" undoes it.
+set -e
+cd "$(dirname "$0")/.."
+app=~/.local/bin/files entry=~/.local/share/applications/local.files.desktop icon=~/.local/share/icons/hicolor/scalable/apps/local.files.svg
+service=~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service
+window=~/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.files.service portal=~/.local/share/xdg-desktop-portal/portals/files.portal
+if [ "$1" = remove ]; then rm -f "$app" "$entry" "$icon" "$service" "$window" "$portal"; sed -i '/FileChooser=files/d' ~/.config/xdg-desktop-portal/hyprland-portals.conf; exit; fi
+bin/build > /dev/null
+install -Dm755 build/files "$app.new" && mv "$app.new" "$app"
+install -Dm644 files.svg "$icon"
+mkdir -p "${entry%/*}" && sed "s|@BIN@|$app|" files.desktop > "$entry"
+# "Show in folder" from other apps.
+mkdir -p "${service%/*}" && printf '[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=%s --service\n' "$app" > "$service"
+# The "choose a file" window of other apps.
+printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.files\nExec=%s --portal\n' "$app" > "$window"
+mkdir -p "${portal%/*}" && printf '[portal]\nDBusName=org.freedesktop.impl.portal.desktop.files\nInterfaces=org.freedesktop.impl.portal.FileChooser\nUseIn=Hyprland\n' > "$portal"
+# Omarchy's list of who answers what sends that window to gtk, unless a line says otherwise.
+choose=~/.config/xdg-desktop-portal/hyprland-portals.conf
+[ ! -f "$choose" ] || grep -q 'FileChooser=' "$choose" || sed -i '$a org.freedesktop.impl.portal.FileChooser=files;gtk' "$choose"
+busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig > /dev/null || true

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Runs without a display. Every tool the app would call is a fake with made-up
+# answers and home is a temporary folder, so nothing real is read or changed:
+# no network, sound, screen, notification or setting of this computer.
+# SHOTS=/some/folder bin/test also saves a picture of every page there.
+set -e
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+mkdir -p build/tests && cd build/tests
+qmake6 ../../tests/settings_tests.pro > /dev/null
+nice -n 19 make -j"${JOBS:-2}" 2>&1 | grep -E 'error|warning' -A4 || true
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T"/{bin,home,run,share}; chmod 700 "$T/run"
+. "$ROOT/tests/fakes"
+# Only the fakes are on the path, so a tool without one is simply "not installed".
+env -i FAKE="$T" PATH="$T/bin" HOME="$T/home" USER=tide LANG=C.UTF-8 XDG_CONFIG_HOME="$T/home/.config" XDG_CACHE_HOME="$T/home/.cache" \
+  XDG_DATA_HOME="$T/home/.local/share" XDG_DATA_DIRS="$T/share" XDG_STATE_HOME="$T/home/.local/state" XDG_RUNTIME_DIR="$T/run" \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent QT_QPA_PLATFORMTHEME=generic QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="qt.qpa.*=false" QTEST_DISABLE_STACK_DUMP=1 SHOTS="$SHOTS" \
+  /usr/bin/nice -n 19 /usr/bin/prlimit --core=1:1 ./settings_tests "$@"

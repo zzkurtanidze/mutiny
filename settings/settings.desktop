@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=settings
+Comment=everything about this computer in one window
+Exec=@BIN@
+Icon=local.settings
+Categories=Settings;
+Keywords=preferences;control;wifi;network;bluetooth;display;monitor;sound;audio;power;battery;theme;wallpaper;mouse;touchpad;keyboard;printer;privacy;time;language;about;
+StartupWMClass=local.settings

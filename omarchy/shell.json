@@ -5,9 +5,9 @@
     "layout": {
       "center": [
         {
-          "format": "ddd d MMM HH:mm",
-          "formatAlt": "d MMMM 'W'ww yyyy",
           "id": "zzkurtanidze.clock",
+          "format": "dddd HH:mm",
+          "formatAlt": "d MMMM 'W'ww yyyy",
           "verticalFormat": "HH\n—\nmm"
         }
       ],
@@ -29,12 +29,15 @@
           "id": "omarchy.menu"
         },
         {
-          "id": "omarchy.workspaces"
+          "id": "zzkurtanidze.workspaces"
         }
       ],
       "right": [
         {
           "id": "zzkurtanidze.tray"
+        },
+        {
+          "id": "zzkurtanidze.fling"
         },
         {
           "id": "zzkurtanidze.ports",
@@ -53,16 +56,7 @@
           "id": "omarchy.agents"
         },
         {
-          "id": "omarchy.bluetooth"
-        },
-        {
-          "id": "omarchy.network"
-        },
-        {
-          "id": "omarchy.audio"
-        },
-        {
-          "id": "omarchy.power"
+          "id": "zzkurtanidze.control"
         }
       ],
       "tray": []
@@ -77,12 +71,12 @@
       "slack",
       "spotify",
       "obsidian",
-      "org.gnome.Nautilus"
+      "local.files"
     ],
     "position": "bottom"
   },
   "idle": {
-    "lock": 300,
+    "lock": 180,
     "screensaver": 0
   },
   "plugins": [

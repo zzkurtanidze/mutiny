@@ -20,7 +20,9 @@ echo "› plugins";   for p in "$R"/omarchy/plugins/*/; do putdir "$p" "$HOME/.c
 echo "› theme";     putdir "$R/omarchy/themes/sage" "$HOME/.config/omarchy/themes/sage"
 put "$R/omarchy/10-owe-sync" "$HOME/.config/omarchy/hooks/theme-set.d/10-owe-sync"
 echo "› scripts";   for f in "$R"/bin/*; do put "$f" "$HOME/.local/bin/$(basename "$f")"; done
-echo "› still";     "$R/still/bin/install" || echo "  still did not build. it needs base-devel, qt6-declarative and layer-shell-qt"
+echo "› apps";      for a in still files settings; do
+  "$R/$a/bin/install" || echo "  $a did not build. the apps need base-devel, qt6-declarative, qt6-multimedia and layer-shell-qt"
+done
 echo "› tmux";      put "$R/tmux/tmux.conf" "$HOME/.config/tmux/tmux.conf"
 for p in tpm tmux-resurrect tmux-continuum tmux-open; do
   [ -d "$HOME/.tmux/plugins/$p" ] || git clone -q --depth 1 "https://github.com/tmux-plugins/$p" "$HOME/.tmux/plugins/$p"

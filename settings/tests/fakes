@@ -1,0 +1,352 @@
+# Stand-ins for every tool the app calls, sourced by bin/test. Each one answers
+# with made-up data and notes how it was called in $FAKE/calls, so a test can
+# see what the app would have done to a real system.
+
+fake() {
+  { printf '#!/bin/bash\nPATH=/usr/bin\necho "%s $*" >> "$FAKE/calls"\n' "$1"; cat; } > "$T/bin/$1"
+  chmod +x "$T/bin/$1"
+}
+quiet() { for name in "$@"; do fake "$name" < /dev/null; done; }
+
+# ---------------------------------------------------------------- network
+
+fake nmcli <<'EOF'
+case "$*" in
+  "-t -f WIFI general") [ -e "$FAKE/wifi-off" ] && echo disabled || echo enabled ;;
+  "radio wifi off") touch "$FAKE/wifi-off" ;;
+  "radio wifi on") rm -f "$FAKE/wifi-off" ;;
+  "-t -f DEVICE,TYPE,STATE,CONNECTION device")
+    printf '%s\n' 'wlan0:wifi:connected:Harbor Cafe' 'eth0:ethernet:unavailable:' 'lo:loopback:connected (externally):lo' 'veth12ab:ethernet:unmanaged:' ;;
+  *"device show")
+    cat <<'X'
+GENERAL.DEVICE:wlan0
+GENERAL.HWADDR:02:00:5E:10:20:30
+IP4.ADDRESS[1]:192.0.2.24/24
+IP4.GATEWAY:192.0.2.1
+IP4.DNS[1]:192.0.2.1
+IP4.DNS[2]:192.0.2.2
+IP6.ADDRESS[1]:fe80::5eff:fe10:2030/64
+
+GENERAL.DEVICE:eth0
+GENERAL.HWADDR:02:00:5E:10:20:31
+IP4.GATEWAY:
+X
+    ;;
+  *"device wifi list"*)
+    cat <<'X'
+*:Harbor Cafe:82:WPA2:5180 MHz:540 Mbit/s
+ :Harbor Cafe:40:WPA2:2437 MHz:130 Mbit/s
+ :Lighthouse:64:WPA2 WPA3:2437 MHz:130 Mbit/s
+ :Tide Pool Guest:51::2462 MHz:65 Mbit/s
+ :Kelp\: Forest:38:WPA2:5955 MHz:270 Mbit/s
+X
+    ;;
+  *"connection show")
+    cat <<'X'
+Harbor Cafe:11111111-2222-4333-8444-555555555551:802-11-wireless:yes:yes
+Lighthouse:11111111-2222-4333-8444-555555555552:802-11-wireless:no:no
+Work Tunnel:11111111-2222-4333-8444-555555555553:wireguard:no:no
+Wired connection 1:11111111-2222-4333-8444-555555555554:802-3-ethernet:yes:no
+lo:11111111-2222-4333-8444-555555555555:loopback:no:yes
+X
+    ;;
+  "-s -g 802-11-wireless-security.psk"*) echo "correct horse battery" ;;
+esac
+EOF
+
+fake omarchy-dns <<'EOF'
+[ $# -eq 0 ] && echo DHCP
+EOF
+fake omarchy-network-band <<'EOF'
+[ $# -eq 0 ] && printf 'band\t5\navailable\t2.4 5\nselected\tauto\n'
+EOF
+
+# ---------------------------------------------------------------- bluetooth
+
+fake bluetoothctl <<'EOF'
+case "$*" in
+  show) printf 'Controller 02:00:5E:AA:00:01 (public)\n\tName: tidepool\n\tAlias: tidepool\n\tPowered: yes\n\tDiscoverable: no\n\tDiscovering: yes\n' ;;
+  devices) printf 'Device 02:00:5E:AA:00:10 Pebble Buds\nDevice 02:00:5E:AA:00:11 Driftwood Keys\nDevice 02:00:5E:AA:00:12 Shell Speaker\n' ;;
+  "devices Paired") printf 'Device 02:00:5E:AA:00:10 Pebble Buds\nDevice 02:00:5E:AA:00:11 Driftwood Keys\n' ;;
+  "devices Connected") printf 'Device 02:00:5E:AA:00:10 Pebble Buds\n' ;;
+  "info 02:00:5E:AA:00:10") printf '\tName: Pebble Buds\n\tIcon: audio-headset\n\tPaired: yes\n\tConnected: yes\n\tBattery Percentage: 0x50 (80)\n' ;;
+  "info 02:00:5E:AA:00:11") printf '\tName: Driftwood Keys\n\tIcon: input-keyboard\n\tPaired: yes\n\tConnected: no\n' ;;
+  info*) printf '\tName: Shell Speaker\n\tIcon: audio-card\n\tPaired: no\n\tConnected: no\n' ;;
+esac
+EOF
+quiet omarchy-bluetooth-power omarchy-bluetooth-device rfkill
+
+# ---------------------------------------------------------------- sound
+
+fake pactl <<'EOF'
+volume() { printf '{"front-left":{"value":%s,"value_percent":"%s%%","db":"0 dB"},"front-right":{"value":%s,"value_percent":"%s%%","db":"0 dB"}}' $(($1 * 655)) "$1" $(($1 * 655)) "$1"; }
+case "$*" in
+  subscribe) exec sleep 600 ;;
+  "-f json info") echo '{"default_sink_name":"alsa_output.fake.speaker","default_source_name":"alsa_input.fake.mic"}' ;;
+  "-f json list sinks")
+    echo '[{"index":1,"name":"alsa_output.fake.speaker","description":"Shoreline Audio","mute":false,"balance":0.0,"volume":'"$(volume 60)"',
+           "active_port":"speaker","ports":[{"name":"speaker","description":"Speakers","availability":"availability unknown"}],"properties":{}},
+          {"index":2,"name":"alsa_output.fake.hdmi","description":"Shoreline Audio","mute":false,"balance":0.0,"volume":'"$(volume 100)"',
+           "active_port":"hdmi","ports":[{"name":"hdmi","description":"HDMI Output","availability":"not available"}],"properties":{}}]' ;;
+  "-f json list sources")
+    echo '[{"index":3,"name":"alsa_output.fake.speaker.monitor","description":"Monitor","mute":false,"volume":'"$(volume 100)"',"ports":[],"properties":{"device.class":"monitor"}},
+          {"index":4,"name":"alsa_input.fake.mic","description":"Shoreline Audio","mute":true,"balance":0.0,"volume":'"$(volume 45)"',
+           "active_port":"mic","ports":[{"name":"mic","description":"Built-in Microphone","availability":"availability unknown"}],"properties":{"device.class":"sound"}}]' ;;
+  "-f json list sink-inputs")
+    echo '[{"index":9,"sink":1,"mute":false,"corked":false,"volume":'"$(volume 80)"',"properties":{"application.name":"Tide Radio","media.name":"Low Water"}}]' ;;
+  "-f json list cards")
+    echo '[{"name":"alsa_card.fake","active_profile":"hifi","properties":{"device.description":"Shoreline Audio"},
+           "profiles":{"off":{"description":"Off","available":true},"hifi":{"description":"Speakers and Microphone","available":true},
+                       "hdmi":{"description":"HDMI only","available":false}}}]' ;;
+  "-f json list source-outputs") echo '[]' ;;
+esac
+EOF
+quiet speaker-test
+
+# ---------------------------------------------------------------- hyprland
+
+fake hyprctl <<'EOF'
+option() {
+  case "$1" in
+    general:gaps_in) echo '"css": "5 5 5 5"' ;;                   general:gaps_out) echo '"css": "10 10 10 10"' ;;
+    general:border_size) echo '"int": 2' ;;                       decoration:rounding) echo '"int": 8' ;;
+    decoration:blur:enabled) echo '"bool": true' ;;               decoration:shadow:enabled) echo '"bool": false' ;;
+    decoration:dim_inactive) echo '"bool": false' ;;              decoration:dim_strength) echo '"float": 0.200000' ;;
+    animations:enabled) echo '"bool": true' ;;                    input:follow_mouse) echo '"int": 1' ;;
+    cursor:zoom_factor) echo '"float": 1.000000' ;;               input:sensitivity) echo '"float": 0.000000' ;;
+    input:accel_profile) echo '"str": "[[EMPTY]]"' ;;             input:natural_scroll) echo '"bool": false' ;;
+    input:left_handed) echo '"bool": false' ;;                    input:scroll_factor) echo '"float": 1.000000' ;;
+    input:touchpad:natural_scroll) echo '"bool": true' ;;         input:touchpad:tap_to_click) echo '"bool": true' ;;
+    input:touchpad:clickfinger_behavior) echo '"bool": true' ;;   input:touchpad:disable_while_typing) echo '"bool": true' ;;
+    input:touchpad:scroll_factor) echo '"float": 0.400000' ;;     input:touchpad:tap_and_drag) echo '"bool": true' ;;
+    input:touchpad:drag_3fg) echo '"int": 0' ;;                   input:touchpad:middle_button_emulation) echo '"bool": false' ;;
+    input:repeat_rate) echo '"int": 40' ;;                        input:repeat_delay) echo '"int": 250' ;;
+    input:numlock_by_default) echo '"bool": true' ;;              cursor:hide_on_key_press) echo '"bool": true' ;;
+    cursor:inactive_timeout) echo '"float": 0.000000' ;;
+  esac
+}
+case "$1" in
+  --batch)
+    IFS=';' read -ra asks <<< "$2"
+    for ask in "${asks[@]}"; do
+      name=$(echo "$ask" | sed 's|.*getoption ||; s| *$||')
+      value=$(option "$name")
+      [ -n "$value" ] && printf '{"option": "%s", %s, "set": true }\n\n' "$name" "$value" || printf 'no such option\n\n'
+    done ;;
+  getoption) echo "int: 8"; echo "set: true" ;;
+  eval) echo "$2" >> "$FAKE/lua"; echo ok ;;
+  version) echo "Hyprland 0.56.2 built from branch v0.56.2 at commit 0000 clean"; echo "Tag: v0.56.2, commits: 1" ;;
+  devices) echo '{"mice":[{"name":"fake-mouse"},{"name":"fake-touchpad"}],"keyboards":[{"name":"fake-keyboard","layout":"us,de","variant":","}]}' ;;
+  monitors)
+    echo '[{"id":0,"name":"eDP-1","description":"Tidewater Panel 14","make":"Tidewater","model":"Panel 14","width":1920,"height":1200,"refreshRate":60.003,
+            "x":0,"y":0,"scale":1.25,"transform":0,"focused":true,"vrr":false,"disabled":false,"mirrorOf":"none",
+            "availableModes":["1920x1200@60.00Hz","1920x1080@60.00Hz","1280x800@60.00Hz"]},
+           {"id":1,"name":"DP-2","description":"Breakwater U27","make":"Breakwater","model":"U27","width":2560,"height":1440,"refreshRate":143.97,
+            "x":1536,"y":0,"scale":1.0,"transform":0,"focused":false,"vrr":true,"disabled":false,"mirrorOf":"none",
+            "availableModes":["2560x1440@143.97Hz","2560x1440@59.95Hz","1920x1080@60.00Hz"]}]' ;;
+  *) echo ok ;;
+esac
+EOF
+
+fake brightnessctl <<'EOF'
+case "$*" in
+  -m) echo "fake_backlight,backlight,240,60%,400" ;;
+  "-l -m") printf 'fake_backlight,backlight,240,60%%,400\nfake::kbd_backlight,leds,1,50%%,2\n' ;;
+esac
+EOF
+fake omarchy-toggle-nightlight <<'EOF'
+[ "$1" = --status ] && echo '{"enabled":true,"temperature":4000}'
+EOF
+quiet omarchy-restart-hyprsunset
+
+# ---------------------------------------------------------------- power
+
+fake upower <<'EOF'
+cat <<'X'
+Device: /org/freedesktop/UPower/devices/line_power_AC
+  native-path:          AC
+  line-power
+    online:              no
+
+Device: /org/freedesktop/UPower/devices/battery_BAT0
+  native-path:          BAT0
+  vendor:               Driftwood
+  model:                DW-60
+  battery
+    present:             yes
+    state:               discharging
+    energy-full:         54 Wh
+    energy-full-design:  60 Wh
+    energy-rate:         9.5 W
+    charge-cycles:       120
+    time to empty:       4.2 hours
+    percentage:          72%
+
+Daemon:
+  daemon-version:  1.90
+  on-battery:      yes
+X
+EOF
+fake powerprofilesctl <<'EOF'
+[ "$1" = list ] && printf '  performance:\n    CpuDriver:\tfake\n\n* balanced:\n    CpuDriver:\tfake\n\n  power-saver:\n    CpuDriver:\tfake\n'
+EOF
+quiet omarchy-powerprofiles-set omarchy-toggle-idle omarchy-toggle
+
+# ---------------------------------------------------------------- appearance
+
+fake omarchy-theme-current <<'EOF'
+echo Sage
+EOF
+fake omarchy-theme-list <<'EOF'
+printf 'Sage\nDriftwood\nLow Tide\n'
+EOF
+fake omarchy-font-current <<'EOF'
+echo "JetBrainsMono Nerd Font"
+EOF
+fake omarchy-font-list <<'EOF'
+printf 'Adwaita Mono\nDejaVu Sans Mono\nJetBrainsMono Nerd Font\n'
+EOF
+fake omarchy-display-text-size <<'EOF'
+[ $# -eq 0 ] && printf 'text size: 12 (default) px\ngtk text-scaling-factor: 1.0\n'
+EOF
+fake omarchy-hyprland-window-transparency <<'EOF'
+[ $# -eq 0 ] && echo glassy
+EOF
+fake omarchy-hyprland-workspace-layout-default <<'EOF'
+[ $# -eq 0 ] && echo dwindle
+EOF
+fake pgrep <<'EOF'
+exit 1
+EOF
+fake jq <<'EOF'
+exec /usr/bin/jq "$@"
+EOF
+quiet omarchy-theme-set omarchy-theme-bg-set omarchy-font-set omarchy-bar omarchy-dock gsettings pkill
+
+# ---------------------------------------------------------------- keyboard
+
+fake omarchy-menu-keybindings <<'EOF'
+printf 'SUPER + RETURN                      → Terminal\nSUPER SHIFT + RETURN                → Browser\nSUPER + W                           → Close window\nSUPER + SPACE                       → Launch apps\n'
+EOF
+quiet omarchy-toggle-touchpad omarchy-launch-editor
+
+# ---------------------------------------------------------------- apps
+
+fake xdg-mime <<'EOF'
+[ "$1" = query ] || exit 0
+case "$3" in
+  x-scheme-handler/http*|text/html) echo tide-browser.desktop ;;
+  inode/directory) echo drift-files.desktop ;;
+  image/*|application/pdf) echo kelp-viewer.desktop ;;
+  video/*|audio/*) echo reef-player.desktop ;;
+  text/plain) echo plain-notes.desktop ;;
+esac
+EOF
+fake omarchy-default-terminal <<'EOF'
+[ $# -eq 0 ] && echo ghostty
+EOF
+fake omarchy-default-editor <<'EOF'
+[ $# -eq 0 ] && echo nvim
+EOF
+quiet xdg-settings ghostty alacritty nvim code
+
+# ---------------------------------------------------------------- system
+
+fake hostnamectl <<'EOF'
+[ "$1" = --json=short ] && echo '{"Hostname":"tidepool","StaticHostname":"tidepool","Chassis":"laptop","HardwareVendor":"Driftwood","HardwareModel":"Shoreline 14","FirmwareVersion":"1.08","KernelRelease":"7.2.0-fake","OperatingSystemPrettyName":"Omarchy"}'
+EOF
+fake lspci <<'EOF'
+echo "00:02.0 VGA compatible controller: Driftwood Graphics 770 (rev 0c)"
+EOF
+fake omarchy-update-available <<'EOF'
+exit 1
+EOF
+fake timedatectl <<'EOF'
+case "$1" in
+  show) printf 'Timezone=Europe/Lisbon\nLocalRTC=no\nCanNTP=yes\nNTP=yes\nNTPSynchronized=yes\n' ;;
+  list-timezones) printf 'Africa/Cairo\nAmerica/New_York\nAsia/Tokyo\nEurope/Berlin\nEurope/Lisbon\nPacific/Auckland\n' ;;
+esac
+EOF
+fake localectl <<'EOF'
+[ "$1" = list-locales ] && printf 'C.UTF-8\nde_DE.UTF-8\nen_US.UTF-8\npt_PT.UTF-8\n'
+EOF
+fake omarchy-language <<'EOF'
+case "$*" in
+  "") echo en ;;
+  list) printf 'English\ten\tEnglish\nDeutsch\tde\tGerman\nPortuguês\tpt\tPortuguese\n' ;;
+  locale) echo en_US.UTF-8 ;;
+esac
+EOF
+fake id <<'EOF'
+echo "tide wheel"
+EOF
+fake getent <<'EOF'
+echo "tide:x:1000:1000:Tide Walker:/home/tide:/bin/bash"
+EOF
+fake git <<'EOF'
+case "$*" in
+  "config --global user.name") echo "Tide Walker" ;;
+  "config --global user.email") echo "tide@example.com" ;;
+esac
+EOF
+fake gh <<'EOF'
+printf 'github.com\n  ✓ Logged in to github.com account tidewalker (keyring)\n'
+EOF
+fake systemctl <<'EOF'
+[ "$2" = ufw ] && echo active || { echo inactive; exit 3; }
+EOF
+fake lsblk <<'EOF'
+printf 'crypto_LUKS\next4\nvfat\n'
+EOF
+fake omarchy-shell <<'EOF'
+case "$*" in
+  "notifications isDnd") [ -e "$FAKE/quiet" ] && echo on || echo off ;;
+  "notifications setDnd on") touch "$FAKE/quiet" ;;
+  "notifications setDnd off") rm -f "$FAKE/quiet" ;;
+esac
+EOF
+fake lpstat <<'EOF'
+case "$1" in
+  -e) printf 'Dune-Laser\nSandbar-Inkjet\n' ;;
+  -p) echo "printer Dune-Laser is idle.  enabled since Tue 01 Dec 2026" ;;
+  -v) echo "device for Dune-Laser: ipp://dune.local/ipp/print" ;;
+  -d) echo "system default destination: Dune-Laser" ;;
+esac
+EOF
+quiet ufw localsend notify-send gio pkexec loginctl xdg-open lp lpadmin lpoptions cancel uwsm-app \
+      omarchy-system-lock omarchy-toggle-crash-capture omarchy-launch-floating-terminal-with-presentation \
+      omarchy-hyprland-focus-app omarchy-setup-git
+
+# ---------------------------------------------------------------- home
+
+H="$T/home"
+mkdir -p "$H"/.config/{hypr,omarchy/themes/{sage,driftwood,low-tide}} "$H"/.local/share/{applications,Trash/files} \
+         "$H"/.local/state/omarchy/{current/theme/backgrounds,powerprofiles,toggles,indicators}
+printf 'accent = "#8fa58b"\nbackground = "#0f1110"\nlighter_background = "#171a18"\nselection = "#27302a"\nforeground = "#d7dcd3"\nred = "#b8908f"\n' > "$H/.config/omarchy/themes/sage/colors.toml"
+printf 'accent = "#b59a7a"\nbackground = "#14110f"\nforeground = "#e0d6cb"\n' > "$H/.config/omarchy/themes/driftwood/colors.toml"
+printf 'accent = "#7f9fb0"\nbackground = "#0e1214"\nforeground = "#cfd8dc"\n' > "$H/.config/omarchy/themes/low-tide/colors.toml"
+cp "$H/.config/omarchy/themes/sage/colors.toml" "$H/.local/state/omarchy/current/theme/colors.toml"
+cat > "$H/.config/omarchy/shell.json" <<'EOF'
+{
+  "bar": {
+    "position": "top",
+    "layout": { "left": [{ "id": "omarchy.workspaces" }], "center": [{ "id": "omarchy.clock", "format": "HH:mm" }], "right": [] }
+  },
+  "dock": { "position": "bottom", "autohide": true },
+  "idle": { "lock": 300, "screensaver": 0 }
+}
+EOF
+printf 'XKBLAYOUT=us,de\nXKBVARIANT=,\n' > "$H/.config/omarchy/keyboard-layouts"
+printf -- '-- a made-up hyprland.lua\nhl.config({})\n' > "$H/.config/hypr/hyprland.lua"
+printf -- '-- a made-up monitors.lua\n' > "$H/.config/hypr/monitors.lua"
+echo '[{"type":"text","text":"one"},{"type":"text","text":"two"}]' > "$H/.local/state/omarchy/clipboard-history.json"
+echo performance > "$H/.local/state/omarchy/powerprofiles/ac"
+echo power-saver > "$H/.local/state/omarchy/powerprofiles/battery"
+touch "$H/.local/share/recently-used.xbel" "$H"/.local/share/Trash/files/{old-notes.txt,draft.png}
+app() { printf '[Desktop Entry]\nType=Application\nName=%s\nExec=true\nMimeType=%s\n' "$2" "$3" > "$H/.local/share/applications/$1.desktop"; }
+app tide-browser "Tide Browser" "x-scheme-handler/http;x-scheme-handler/https;text/html;"
+app shoal-browser "Shoal" "x-scheme-handler/http;x-scheme-handler/https;text/html;"
+app drift-files "Drift Files" "inode/directory;"
+app kelp-viewer "Kelp Viewer" "image/png;image/jpeg;application/pdf;"
+app reef-player "Reef Player" "video/mp4;audio/mpeg;audio/flac;"
+app plain-notes "Plain Notes" "text/plain;"

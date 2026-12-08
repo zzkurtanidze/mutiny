@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "zzkurtanidze.control",
+  "name": "Control",
+  "version": "1.0.0",
+  "author": "zzkurtanidze",
+  "license": "MIT",
+  "description": "One list for wi-fi, bluetooth, fling, sound, brightness, night light, do not disturb and battery. Enter opens the full panel.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Panel.qml" },
+  "barWidget": {
+    "displayName": "Control",
+    "description": "Everything in one list",
+    "category": "Status",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {},
+    "schema": []
+  }
+}

@@ -14,6 +14,10 @@ named after mutiny, the little company in *halt and catch fire*. a few friends i
 - **daylight** — the wallpaper changes with the time of day
 - **clipboard** — a shelf of everything you copied, images too, with vim keys
 - **still** — screenshots you can draw on, pin, blur, or copy the text out of. [more](still)
+- **files** — your files, from the keyboard. other apps open it too, to choose a file. [more](files)
+- **settings** — everything about the computer in one window. [more](settings)
+- **control** — wi-fi, bluetooth, sound, brightness, night light, do not disturb and battery, in one list in the bar
+- **workspaces** — the bar shows only the ones with windows in them
 - **displays** — resolution, refresh rate, scale, rotation, brightness, in one small window
 - **alt tab** — a simple row of your open apps
 - **gestures** — swipe between workspaces, swipe up for an overview
@@ -46,6 +50,8 @@ the boot picker is optional. set `WIN_ESP_GUID` in `~/.config/mutiny/machine.env
 | `alt tab` | switch apps |
 | `alt shift h` | clipboard |
 | `alt shift s` | screenshot |
+| `alt shift f` | files |
+| `super n` | control |
 | `super ctrl d` | displays |
 | `super ctrl ↑` | overview |
 | tap `super` | command bar |

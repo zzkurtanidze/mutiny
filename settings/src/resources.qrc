@@ -1,0 +1,36 @@
+<RCC>
+  <qresource prefix="/">
+    <file>AboutPage.qml</file>
+    <file>AccessPage.qml</file>
+    <file>AccountsPage.qml</file>
+    <file>Ask.qml</file>
+    <file>AudioPage.qml</file>
+    <file>BluePage.qml</file>
+    <file>Choice.qml</file>
+    <file>DefaultAppsPage.qml</file>
+    <file>EnergyPage.qml</file>
+    <file>Fact.qml</file>
+    <file>Flip.qml</file>
+    <file>Group.qml</file>
+    <file>KeysPage.qml</file>
+    <file>LanguagePage.qml</file>
+    <file>Line.qml</file>
+    <file>LooksPage.qml</file>
+    <file>Main.qml</file>
+    <file>MousePage.qml</file>
+    <file>NetPage.qml</file>
+    <file>NotifyPage.qml</file>
+    <file>Picker.qml</file>
+    <file>PrintPage.qml</file>
+    <file>PrivatePage.qml</file>
+    <file>Rows.qml</file>
+    <file>ScreensPage.qml</file>
+    <file>SharePage.qml</file>
+    <file>Sheet.qml</file>
+    <file>Slide.qml</file>
+    <file>TimePage.qml</file>
+    <file>Txt.qml</file>
+    <file>WifiPage.qml</file>
+    <file>WindowsPage.qml</file>
+  </qresource>
+</RCC>

@@ -36,8 +36,6 @@ o.window("^(TelegramDesktop|org\\.telegram\\.desktop)$", { float = true, center 
 o.window("^proj-picker$", { float = true, center = true, size = { 900, 560 } })
 
 -- Frost look, loaded last so it wins over glass mode defaults.
--- Flameshot overlay: cover the whole screen, no animation, no border
-o.window("^flameshot$", { float = true, move = { 0, 0 }, no_anim = true, border_size = 0, rounding = 0, pin = true, no_blur = true, opacity = "1.0 override 1.0 override" })
 
 -- External monitor only, by default: on login and whenever a monitor is plugged in
 local display_mode = os.getenv("HOME") .. "/.local/bin/display-mode auto"
@@ -74,3 +72,12 @@ o.window("^quicknote$", { float = true, center = true, size = { 900, 560 } })
 
 -- Never lock the screen while Stremio is the focused window.
 o.window("^com\\.stremio\\.Stremio$", { idle_inhibit = "focus" })
+
+-- The "choose a file" window of every app (~/Work/files).
+o.window("^local\\.files\\.pick$", { float = true, center = true, size = { 1080, 680 } })
+
+-- settings app: what is changed there is kept in hypr/settings.lua, loaded last so it wins.
+do
+  local ok, err = pcall(dofile, os.getenv("HOME") .. "/.config/hypr/settings.lua")
+  if not ok then print("settings.lua: " .. tostring(err)) end
+end
