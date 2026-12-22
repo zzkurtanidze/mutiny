@@ -61,7 +61,43 @@ local function installed(name)
 end
 -- Alt + Shift + T: screen on the last TV, or off again (fling)
 if installed("fling") then o.bind("ALT + SHIFT + T", "Screen on the TV", os.getenv("HOME") .. "/.local/bin/fling go") end
-if installed("murmur") then o.bind("ALT + SHIFT + D", "Dictate while talking", os.getenv("HOME") .. "/.local/bin/murmur") end
+-- Dictation. murmur shows superwhisper's own light and plays its sounds, and has superwhisper
+-- work the text out while you talk, so a long one is not waited for at the end. Every dictation
+-- key goes to it: Alt + Space and Ctrl + Alt + Space start and stop, Right Alt talks for as
+-- long as it is held, and Alt + Shift + D is the key murmur came with.
+if installed("murmur") then
+  local murmur = os.getenv("HOME") .. "/.local/bin/murmur"
+  o.bind("ALT + SHIFT + D", "Dictation", murmur)
+  o.rebind("ALT + SPACE", "Toggle dictation", murmur)
+  -- superwhisper insists on keeping a key of its own (Ctrl + Alt + Space); it is taken over here.
+  o.rebind("CTRL + ALT + SPACE", "Toggle dictation", murmur)
+  local holding = false
+  local function let_go()
+    if holding then
+      holding = false
+      hl.exec_cmd(murmur .. " stop")
+    end
+  end
+  hl.unbind("ALT + Alt_R")
+  o.bind_hold("ALT + Alt_R", "Start dictation (push-to-talk)", function()
+    holding = true
+    hl.exec_cmd(murmur .. " start")
+  end, "Stop dictation (push-to-talk)", let_go, { ignore_mods = true })
+  -- Keys that are only watched, so they still reach the window. Escape throws a dictation
+  -- away, as it does in superwhisper, and does nothing unless one is going. Right Alt coming
+  -- up ends a hold even when Hyprland skips the release binding (once another key was let go).
+  local going = (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/murmur.pid"
+  function murmur_key(keycode, state)
+    if keycode == 108 and state == 0 then return let_go() end
+    if keycode ~= 9 or state ~= 1 then return end
+    local file = io.open(going, "r")
+    if not file then return end
+    file:close()
+    holding = false
+    hl.exec_cmd(murmur .. " cancel")
+  end
+  hl.on("input.keyboard.key", function(keycode, _, state) murmur_key(keycode, state) end)
+end
 -- Control: Super + N (N is next to j k h l, which move in it), and Alt + Shift + C as before.
 -- Super + Ctrl + N / A / B go straight to its wi-fi, sound and bluetooth pages.
 o.bind("SUPER + N", "Control", { panel = "zzkurtanidze.control" })
@@ -110,7 +146,7 @@ end
 
 -- Clipboard history, Raycast-style
 o.bind("ALT + SHIFT + H", "Clipboard history", "omarchy-shell shell toggle zzkurtanidze.clipboard")
-o.bind("SUPER + CTRL + UP", "Mission Control (Stage)", "omarchy-shell shell toggle zzwong.stage")
+o.bind("SUPER + CTRL + UP", "Overview", "omarchy-shell shell toggle zzkurtanidze.overview")
 o.rebind("SUPER + CTRL + V", "Clipboard manager", "omarchy-shell shell toggle zzkurtanidze.clipboard")
 
 -- Displays app (zzkurtanidze.displays) replaces Omarchy's Display panel.

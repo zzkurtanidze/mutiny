@@ -17,12 +17,14 @@ named after mutiny, the little company in *halt and catch fire*. a few friends i
 - **files** — your files, from the keyboard. other apps open it too, to choose a file. [more](files)
 - **settings** — everything about the computer in one window. [more](settings)
 - **control** — wi-fi, bluetooth, sound, brightness, night light, do not disturb and battery, in one list in the bar
+- **battery** — a warning the moment it starts to drain, and it tells you when a charger is plugged in but too weak to keep up
 - **workspaces** — the bar shows only the ones with windows in them
 - **displays** — resolution, refresh rate, scale, rotation, brightness, in one small window
 - **alt tab** — a simple row of your open apps
-- **gestures** — swipe between workspaces, swipe up for an overview
+- **overview** — every workspace as a live picture in a flat grid. h j k l to move, enter to go
+- **gestures** — swipe between workspaces, swipe up for the overview
 - **boot picker** — two words, `omarchy` and `windows`
-- **tmux** — sessions come back after a reboot
+- **tmux** — sessions come back after a reboot. along the top edge: the windows of the session you are in. along the bottom: your sessions. after a session's name, a mark for each claude agent in it: a spinner while it works, a dot when it waits for you, a check when it is done, gone once you have looked. click a session or a window to go there, right-click it to rename, close or move it. sessions are numbered: alt + shift + the number goes there, and alt + shift + < or > moves the one you are in. without shift, alt + < or > moves the window you are in. prefix + s looks one up: type a few letters of its name, or of what an agent in it is doing. the same letters find your sesh projects and recent folders, and open one as a session
 
 
 ## install
@@ -34,10 +36,9 @@ git clone https://github.com/zzkurtanidze/mutiny ~/mutiny
 
 anything it replaces is kept as `.bak-mutiny`.
 
-also uses [stage](https://github.com/zzwong/omarchy-stage) and the [command bar](https://github.com/Saikomantisu/omarchy-commandbar):
+also uses the [command bar](https://github.com/Saikomantisu/omarchy-commandbar):
 
 ```bash
-omarchy plugin add https://github.com/zzwong/omarchy-stage --enable --yes
 omarchy plugin add https://github.com/Saikomantisu/omarchy-commandbar --enable --yes
 ```
 

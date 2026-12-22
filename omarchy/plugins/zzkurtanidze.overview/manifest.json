@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "zzkurtanidze.overview",
+  "name": "Overview",
+  "version": "1.0.0",
+  "author": "zzkurtanidze",
+  "license": "MIT",
+  "description": "Every workspace of this screen as a live picture, in a flat grid. Look and jump: h j k l to move, enter to go.",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": { "overlay": "Overview.qml" }
+}

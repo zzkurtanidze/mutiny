@@ -1,13 +1,13 @@
 {
   "bar": {
-    "background": "none",
+    "background": "glassy",
     "id": "zzkurtanidze.bar",
     "layout": {
       "center": [
         {
-          "id": "zzkurtanidze.clock",
-          "format": "dddd HH:mm",
+          "format": "ddd d MMM HH:mm",
           "formatAlt": "d MMMM 'W'ww yyyy",
+          "id": "zzkurtanidze.clock",
           "verticalFormat": "HH\n—\nmm"
         }
       ],
@@ -63,6 +63,18 @@
     },
     "position": "top"
   },
+  "cloneSourceRestores": [
+    "zzkurtanidze.notifications",
+    "zzkurtanidze.lock",
+    "zzkurtanidze.clipboard",
+    "zzkurtanidze.media"
+  ],
+  "disabledPlugins": [
+    "omarchy.notifications",
+    "omarchy.lock",
+    "omarchy.clipboard",
+    "omarchy.media"
+  ],
   "dock": {
     "pinned": [
       "helium",
@@ -76,7 +88,7 @@
     "position": "bottom"
   },
   "idle": {
-    "lock": 180,
+    "lock": 900,
     "screensaver": 0
   },
   "plugins": [
@@ -96,26 +108,17 @@
       "id": "zzkurtanidze.switcher"
     },
     {
-      "id": "zzwong.stage"
+      "id": "zzkurtanidze.overview"
     },
     {
       "id": "zzkurtanidze.clipboard"
     },
     {
       "id": "zzkurtanidze.displays"
+    },
+    {
+      "id": "zzkurtanidze.battery"
     }
   ],
-  "version": 1,
-  "disabledPlugins": [
-    "omarchy.notifications",
-    "omarchy.lock",
-    "omarchy.clipboard",
-    "omarchy.media"
-  ],
-  "cloneSourceRestores": [
-    "zzkurtanidze.notifications",
-    "zzkurtanidze.lock",
-    "zzkurtanidze.clipboard",
-    "zzkurtanidze.media"
-  ]
+  "version": 1
 }

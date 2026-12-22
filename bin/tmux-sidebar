@@ -1,0 +1,2424 @@
+#!/usr/bin/env -S python3 -ISc "import sys as s,os,importlib.machinery as m;s.pycache_prefix=os.path.expanduser('~/.cache/mutiny');a=s.argv;del a[0];n='__main__';c=m.SourceFileLoader(n,a[0]).get_code(n);s.pycache_prefix=None;exec(c,{'__name__':n})"
+# (The line above runs this file as `python3 tmux-sidebar` would, but from a compiled copy it
+# keeps under ~/.cache/mutiny: a key or a click is answered in half the time. Linux reads
+# no more than 255 characters of that line.)
+"""tmux-sidebar — your sessions and the Claude agents in them: a row along the bottom of the
+terminal, cards that open on a key, and a sidebar down the left of every window.
+
+  tmux-sidebar strip                write the row of sessions in the bar again (@strip, @strip-list)
+  tmux-sidebar menu SESSION [CLIENT [COLUMN]]   a session's choices, over its name in the bar
+  tmux-sidebar tap BUTTON CLIENT COLUMN ROW     a click on the top edge: go to the window under it,
+                                    and with button 3 open that window's choices
+  tmux-sidebar ensure               start the watcher; with the sidebar on, give every window its sidebar
+  tmux-sidebar tidy                 the same, without adding sidebars (a pane just closed)
+  tmux-sidebar toggle               the sidebar, on or off (@sidebar; tmux.conf starts with it off)
+  tmux-sidebar all                  show the sessions without agents too, or stop showing them
+  tmux-sidebar focus WINDOW         put the keyboard in the sidebar: j/k move, enter jumps, r renames,
+                                    x closes, esc leaves
+  tmux-sidebar next [PANE [CLIENT]] jump to the agent that has waited longest for you
+  tmux-sidebar go N [CLIENT]        jump to the session with number N
+  tmux-sidebar step next|prev SESSION [CLIENT]   jump to the session after this one, or before it
+  tmux-sidebar move up|down SESSION move a session one place: up is left in the row, down is right
+  tmux-sidebar rename SESSION [CLIENT]   change a session's name, right where it is listed
+  tmux-sidebar close SESSION [CLIENT]    close a session, after asking (both open its card for it)
+  tmux-sidebar kill SESSION              close it without asking
+  tmux-sidebar scrub FILE           take the sidebars out of a tmux-resurrect save
+  tmux-sidebar run                  the sidebar itself, in its own pane (ensure starts it)
+  tmux-sidebar pick CLIENT find     the cards, in their popup (tmux.conf opens it, on prefix + s): a
+                                    card for every session, what you type narrows them down and finds
+                                    projects and folders to open as well, enter goes there, ctrl + r
+                                    renames, ctrl + d closes
+  tmux-sidebar pick CLIENT find rename|close SESSION   the same popup, for that one job
+  tmux-sidebar watch                the watcher (ensure starts it)
+
+tmux.conf binds the first ones to keys and hooks. Nothing here is typed by hand.
+
+Sessions are in your own order (~/.local/state/tmux-sidebar/order, one name a line;
+new ones go on the end). The ones with an agent in them get a number. Right-click one
+to rename or close it: the choices open over its name.
+
+The row in the bar is a tmux format the watcher writes whenever something changes.
+tmux draws it, and says which session a click is on.
+
+The windows of the session you are in are along the top edge, in the border over
+your pane. tmux.conf writes that row. tmux does not say which window a click there
+is on, only where the click was: tap works the window out from that.
+
+The watcher follows Claude Code's own record of each session
+(~/.claude/sessions/<pid>.json: busy, waiting, idle), finds the pane that session
+runs in, and keeps the pane option @agent up to date:
+
+  working   busy
+  waiting   needs you: a permission, a question, a plan to approve
+  done      finished, and you have not looked yet
+  idle      nothing to tell you: not asked anything yet, or finished and you have looked
+            (tmux.conf turns done into idle when the pane gets focus)
+
+The row, the cards, the sidebar and the window list along the top only read @agent.
+
+While an agent is working the watcher also turns the spinner in the bar and the border: a
+small loop inside tmux itself moves @agent-reel on one frame at a time.
+"""
+
+import fcntl
+import math
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import termios
+import time
+import tty
+import unicodedata
+
+SELF = os.path.abspath(sys.argv[0])
+SESSIONS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "sessions")
+WIDTH = 28           # columns, unless @sidebar-width says otherwise
+SPIN = "\uee06\uee07\uee08\uee09\uee0a\uee0b"   # a part of a ring going round: the loader that
+                     # comes with Nerd Fonts (3.2 and later); the bar shows the same frames
+FPS = 12
+TICK = 0.1           # seconds a frame of the status bar's spinner lasts
+CARDS = 66           # columns of the popup with the cards (tmux.conf's `bind s` has the same sizes)
+PLACES = 8           # projects and folders the cards offer at once
+CAP = "\ue0b6", "\ue0b4"  # the round ends of a bar or a button (the font's half circles)
+BAND = 5             # cells: half the width of the light that passes over a working agent's name
+SWEEP = 2.4          # seconds from one pass to the next; the last quarter is a rest
+STEPS = 6            # shades between the resting grey and the light
+WAIT = 10            # seconds a session's choices stay open after a right-click
+COMM = "tmux-sidebar"  # process name of a running sidebar; signals are only sent to this name
+
+# One row per pane. The title goes last: it is the only field that could hold a tab.
+FIELDS = {
+    "session": "#{session_name}",
+    "sid": "#{session_id}",
+    "attached": "#{session_attached}",
+    "window": "#{window_id}",
+    "wactive": "#{window_active}",
+    "zoomed": "#{window_zoomed_flag}",
+    "pane": "#{pane_id}",
+    "pactive": "#{pane_active}",
+    "width": "#{pane_width}",
+    "tty": "#{pane_tty}",
+    "bar": "#{@sidebar_pane}",      # on a sidebar pane: its own pane id
+    "barpid": "#{@sidebar_pid}",    # on a window: the process drawing its sidebar
+    "focus": "#{@sidebar_focus}",   # on a window: the keyboard was sent into the sidebar
+    "task": "#{@sidebar_task}",     # on a window: what its sidebar has the keyboard for: "rename $3", "close $3"
+    "agent": "#{@agent}",
+    "since": "#{@agent_ts}",
+    "on": "#{@sidebar}",
+    "cols": "#{@sidebar-width}",
+    "restoring": "#{@session-restoring}",
+    "turn": "#{@agent-turn}",       # the status bar's spinner turns until this time
+    "windex": "#{window_index}",
+    "known": "#{@sidebar_name}",    # on a session: the name the order file has it under
+    "show": "#{@sidebar-show}",     # all: list the sessions without agents too
+    "server": "#{pid}",             # the tmux server that answered
+    "cmd": "#{pane_current_command}",
+    "title": "#{pane_title}",
+}
+
+
+def tmux(*args):
+    """Run tmux. Its output, or None if it failed."""
+    try:
+        r = subprocess.run(("tmux",) + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def as_panes(lines):
+    panes = []
+    for line in lines:
+        values = line.split("\t", len(FIELDS) - 1)
+        if len(values) == len(FIELDS):
+            panes.append(dict(zip(FIELDS, values)))
+    return panes
+
+
+def snapshot():
+    """Every pane of every session, or None if tmux did not answer."""
+    out = tmux("list-panes", "-a", "-F", "\t".join(FIELDS.values()))
+    return None if out is None else as_panes(out.splitlines())
+
+
+def several(*lists):
+    """Several of tmux's lists from one call to it, which is quicker than one call each.
+    A list is (command, ..., format). The lines of each, or None if tmux did not answer."""
+    args = []
+    for n, (*command, form) in enumerate(lists):
+        args += ([";"] if n else []) + command + ["-F", f"{n}\t{form}"]
+    out = tmux(*args)
+    if out is None:
+        return None
+    found = [[] for _ in lists]
+    for line in out.splitlines():
+        n, tab, rest = line.partition("\t")
+        if tab and n.isdigit() and int(n) < len(found):
+            found[int(n)].append(rest)
+    return found
+
+
+def look(client):
+    """What the cards on a terminal are drawn from: (panes, here, rooms). here is that terminal's
+    [width, height, session, window, pane], empty if it is not there. rooms is
+    {session: the names of its windows}. None if tmux did not answer."""
+    got = several(("list-panes", "-a", "\t".join(FIELDS.values())),
+                  ("list-clients", "#{client_name}\t#{client_width}\t#{client_height}\t#{session_id}\t#{window_id}\t#{pane_id}"),
+                  ("list-sessions", "#{session_id}\t#{W:#{window_name}#{?loop_last_flag,,\t}}"))
+    if got is None:
+        return None
+    here = next((row[1:] for row in (line.split("\t") for line in got[1]) if len(row) == 6 and row[0] == client), [])
+    rooms = {sid: names for sid, *names in (line.split("\t") for line in got[2])}
+    return as_panes(got[0]), here, rooms
+
+
+def is_bar(pane):
+    # The mark is the pane's own id, so a value inherited from a window or
+    # session option can never pass for one.
+    return pane["bar"] == pane["pane"]
+
+
+def columns(pane):
+    return int(pane["cols"]) if pane["cols"].isdigit() and int(pane["cols"]) >= 12 else WIDTH
+
+
+def by_window(panes):
+    windows = {}
+    for p in panes:
+        windows.setdefault(p["window"], {}).setdefault(p["pane"], p)
+    return {w: list(ps.values()) for w, ps in windows.items()}
+
+
+def lockfile(name):
+    parts = os.environ.get("TMUX", "").split(",")
+    server = re.sub(r"[^\w.-]+", "_", ",".join(parts[:2]))[-80:] or "default"
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", f"tmux-sidebar-{name}-{server}.lock")
+
+
+class locked:
+    """One at a time, per tmux server."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def __enter__(self):
+        self.fd = os.open(lockfile(self.name), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+
+    def __exit__(self, *_):
+        os.close(self.fd)
+
+
+def mtime(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def nudge(pid):
+    """Ask a sidebar to redraw now. Checked by name first: the pid may be stale."""
+    try:
+        with open(f"/proc/{int(pid)}/comm") as f:
+            if f.read().strip() == COMM:
+                os.kill(int(pid), signal.SIGUSR1)
+    except (OSError, ValueError):
+        pass
+
+
+def nudge_visible(panes):
+    for pid in {p["barpid"] for p in panes if p["wactive"] == "1" and p["attached"] not in ("", "0")}:
+        nudge(pid)
+
+
+# ---------------------------------------------------------------- your order
+
+def order_file():
+    """One per tmux server. It outlives the server, so a restart keeps your order."""
+    socket = os.path.basename(os.environ.get("TMUX", "").split(",")[0])
+    name = "order" if socket in ("", "default") else "order." + re.sub(r"[^\w.-]+", "_", socket)
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                        "tmux-sidebar", name)
+
+
+def read_order():
+    try:
+        with open(order_file()) as f:
+            return [name for name in f.read().split("\n") if name]
+    except OSError:
+        return []
+
+
+def write_names(names):
+    path = order_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}"
+    with open(tmp, "w") as f:
+        f.write("\n".join(names) + "\n")
+    os.replace(tmp, path)
+
+
+def write_order(names):
+    """Put the running sessions in this order. A session that is not running now keeps
+    its place in the file, for when it comes back."""
+    with locked("order"):
+        running, rest = set(names), iter(names)
+        out = [next(rest) if name in running else name for name in read_order()]
+        out += list(rest)
+        if len(out) > 60:  # names of sessions long gone
+            out = [name for name in out if name in running]
+        write_names(out)
+
+
+def remember(panes):
+    """Sessions the order file has not met go on the end of it. A renamed one keeps its place."""
+    sessions = {p["sid"]: p for p in panes}
+    running = {p["session"] for p in sessions.values()}
+    with locked("order"):
+        names = read_order()
+        before = list(names)
+        for sid, p in sorted(sessions.items(), key=lambda item: item[1]["session"]):
+            name, known = p["session"], p["known"]
+            if name not in names:
+                if known in names and known not in running:
+                    names[names.index(known)] = name
+                else:
+                    names.append(name)
+            if known != name:
+                tmux("set-option", "-t", sid, "@sidebar_name", name)
+        if names != before:
+            write_names(names)
+
+
+def lineup(panes):
+    """(sessions, listed). sessions is {id: {"name", "agents"}} in your order, new ones last.
+    listed is the ids that get a number: the sessions with an agent in them, or every
+    session after `all`."""
+    sessions = {}
+    for p in panes:
+        s = sessions.setdefault(p["sid"], {"name": p["session"], "agents": {}})
+        if p["agent"] and not is_bar(p):
+            s["agents"].setdefault(p["pane"], p)
+    names = read_order()
+    place = {name: i for i, name in enumerate(names)}
+    ids = sorted(sessions, key=lambda sid: (place.get(sessions[sid]["name"], len(names)), sessions[sid]["name"]))
+    sessions = {sid: sessions[sid] for sid in ids}
+    everything = bool(panes) and panes[0]["show"] == "all"
+    return sessions, [sid for sid, s in sessions.items() if s["agents"] or everything]
+
+
+def put(sessions, sid, other, after):
+    """Write the order with one session placed right before, or right after, another."""
+    ids = [s for s in sessions if s != sid]
+    ids.insert(ids.index(other) + (1 if after else 0), sid)
+    write_order([sessions[s]["name"] for s in ids])
+    restrip()
+
+
+def shift(panes, sid, way, here=""):
+    """Move a session one place up or down among the ones the sidebar shows. True if it moved."""
+    sessions, listed = lineup(panes)
+    shown = [s for s in sessions if s in listed or s in (sid, here)]
+    if sid not in shown:
+        return False
+    at = shown.index(sid) + (1 if way == "down" else -1)
+    if not 0 <= at < len(shown):
+        return False
+    put(sessions, sid, shown[at], after=way == "down")
+    return True
+
+
+# ---------------------------------------------------------------- ensure, toggle
+
+def ensure(create=True):
+    with locked("ensure"):
+        panes = snapshot()
+        if not panes or panes[0]["restoring"]:  # mid-restore the panes are still being laid out
+            return
+        on = panes[0]["on"] != "off"
+        cols = columns(panes[0])
+        for window, ps in by_window(panes).items():
+            bars = [p for p in ps if is_bar(p)]
+            rest = [p for p in ps if not is_bar(p)]
+            if not rest:  # the last real pane closed
+                tmux("kill-window", "-t", window)
+                continue
+            for p in bars[1:] if on else bars:
+                tmux("kill-pane", "-t", p["pane"])
+            if not on:
+                continue
+            if not bars:
+                if create:
+                    add(rest[0], cols)
+            elif bars[0]["width"] != str(cols) and rest[0]["zoomed"] != "1":
+                tmux("resize-pane", "-t", bars[0]["pane"], "-x", str(cols))
+        remember(panes)
+    start_watcher()
+    restrip()
+    nudge_visible(panes)  # a session may have come, gone or been renamed
+
+
+def add(pane, cols):
+    import shlex
+    args = ["split-window", "-hbfd", "-l", str(cols), "-t", pane["pane"], "-P", "-F", "#{pane_id}"]
+    if pane["zoomed"] == "1":
+        args.insert(1, "-Z")
+    new = (tmux(*args, f"exec {shlex.quote(SELF)} run") or "").strip()
+    if new.startswith("%"):
+        tmux("set-option", "-p", "-t", new, "@sidebar_pane", new)
+
+
+def toggle():
+    on = (tmux("show-options", "-gqv", "@sidebar") or "").strip() != "off"
+    tmux("set-option", "-g", "@sidebar", "off" if on else "on")
+    ensure()
+
+
+def show():
+    """List the sessions without agents too, or stop listing them."""
+    every = (tmux("show-options", "-gqv", "@sidebar-show") or "").strip() == "all"
+    tmux("set-option", "-gu" if every else "-g", "@sidebar-show", *([] if every else ["all"]))
+    restrip()
+    nudge_visible(snapshot() or [])
+
+
+def start_watcher():
+    fd = os.open(lockfile("watch"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return  # one is running
+    finally:
+        os.close(fd)
+    subprocess.Popen([SELF, "watch"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+# ---------------------------------------------------------------- focus, next, go, step, move
+
+def focus(window):
+    panes = snapshot() or []
+    bars = [p for p in panes if p["window"] == window and is_bar(p)]
+    if not bars:
+        if panes and panes[0]["on"] == "off":
+            tmux("set-option", "-g", "@sidebar", "on")
+        ensure()
+        bars = [p for p in snapshot() or [] if p["window"] == window and is_bar(p)]
+        if not bars:
+            return
+    bar = bars[0]
+    if bar["pactive"] == "1":  # already there: the same key leaves again
+        tmux("set-option", "-wqu", "-t", window, "@sidebar_focus")
+        if tmux("last-pane", "-t", window) is None:
+            tmux("select-pane", "-R", "-t", bar["pane"])
+    else:
+        tmux("set-option", "-w", "-t", window, "@sidebar_focus", "1", ";", "select-pane", "-t", bar["pane"])
+    nudge(bar["barpid"])
+
+
+def next_agent(current="", client=""):
+    order = {"waiting": 0, "done": 1}
+    waiting = {}
+    for p in snapshot() or []:
+        if p["agent"] in order and p["pane"] != current and not is_bar(p):
+            waiting.setdefault(p["pane"], p)
+    if not waiting:
+        say(client, "no agent is waiting for you")
+        return
+    first = min(waiting.values(), key=lambda p: (order[p["agent"]], int(p["since"] or 0)))
+    switch(client, first["pane"])
+
+
+def switch(client, target):
+    tmux("switch-client", *(["-c", client] if client else []), "-t", target)
+
+
+def say(client, text):
+    tmux("display-message", *(["-c", client] if client else []), text)
+
+
+def go(number, client=""):
+    _, listed = lineup(snapshot() or [])
+    if number.isdigit() and 1 <= int(number) <= len(listed):
+        switch(client, listed[int(number) - 1])
+    else:
+        say(client, f"no session {number}")
+
+
+def step(way, here, client=""):
+    """To the session listed below the one you are in, or above it; round at the ends."""
+    sessions, listed = lineup(snapshot() or [])
+    if here in listed:
+        to = listed[(listed.index(here) + (1 if way == "next" else -1)) % len(listed)]
+    else:  # the session you are in has no number: on to the nearest one that has
+        order = list(sessions)
+        at = order.index(here) if here in order else 0
+        ring = order[at + 1:] + order[:at] if way == "next" else order[:at][::-1] + order[at + 1:][::-1]
+        to = next((sid for sid in ring if sid in listed), here)
+    if to != here:
+        switch(client, to)
+
+
+def move(way, sid):
+    panes = snapshot() or []
+    if shift(panes, sid, way, sid):
+        nudge_visible(panes)
+
+
+# ---------------------------------------------------------------- rename, close
+
+def clients():
+    """The terminals attached, the one you touched last first: (name, session, window)."""
+    out = tmux("list-clients", "-F", "#{client_activity}\t#{client_name}\t#{session_id}\t#{window_id}") or ""
+    rows = [line.split("\t") for line in out.splitlines()]
+    rows = sorted((r for r in rows if len(r) == 4), key=lambda r: int(r[0] or 0), reverse=True)
+    return [tuple(r[1:]) for r in rows]
+
+
+def of_client(name, *fields):
+    """What tmux says about one terminal, as a list; empty if it is not there.
+    (display-message -c would answer for whichever session tmux takes as current,
+    which is not always that terminal's.)"""
+    out = tmux("list-clients", "-F", "\t".join(("#{client_name}",) + fields)) or ""
+    for line in out.splitlines():
+        row = line.split("\t")
+        if len(row) == len(fields) + 1 and row[0] == name:
+            return row[1:]
+    return []
+
+
+def sidebar_of(client, panes):
+    """(client, its session, the sidebar pane in the window it shows). Without a name,
+    the terminal you touched last."""
+    for name, session, window in clients():
+        if client in ("", name):
+            return name, session, next((p for p in panes if p["window"] == window and is_bar(p)), None)
+    return "", "", None
+
+
+def script(*args):
+    """The tmux command that runs this script with these arguments."""
+    import shlex
+    line = " ".join(shlex.quote(a) for a in (SELF,) + args)
+    return 'run-shell -b "' + re.sub(r'(["\\$])', r"\\\1", line) + '"'
+
+
+def in_sidebar(task, sid, client, panes):
+    """Hand a job to the sidebar beside you, and the keyboard with it: `rename` a session,
+    or ask about a `close`. (the terminal, False) when no sidebar in sight lists the session."""
+    client, here, bar = sidebar_of(client, panes)
+    if not bar or bar["zoomed"] == "1" or not (sid == here or sid in lineup(panes)[1]):
+        return client, False
+    tmux("set-option", "-w", "-t", bar["window"], "@sidebar_task", f"{task} {sid}", ";",
+         "select-pane", "-t", bar["pane"])
+    nudge(bar["barpid"])
+    return client, True
+
+
+def rename(sid, client=""):
+    """Change a session's name where you read it: in the sidebar beside you, else on its
+    card, opened for it. On tmux's own prompt line when neither can show it."""
+    panes = snapshot() or []
+    name = next((p["session"] for p in panes if p["sid"] == sid), None)
+    if name is None:
+        return
+    client, done = in_sidebar("rename", sid, client, panes)
+    if client and not done and not open_cards(client, "rename", sid):
+        tmux("command-prompt", "-t", client, "-I", name.replace("#", "##"), "-p", " rename session:",
+             f"rename-session -t '{sid}' -- '%%%'")
+
+
+def ask_close(sid, client=""):
+    """Ask before closing a session, where you see the agents it holds: in the sidebar
+    beside you, else on its card, opened for it. On tmux's own prompt line when neither
+    can show it."""
+    panes = snapshot() or []
+    name = next((p["session"] for p in panes if p["sid"] == sid), None)
+    if name is None:
+        return
+    client, done = in_sidebar("close", sid, client, panes)
+    if client and not done and not open_cards(client, "close", sid):
+        tmux("confirm-before", "-t", client, "-p", f" close session {name.replace('#', '##')}? (y/n)",
+             script("kill", sid))
+
+
+def kill(sid):
+    """Close a session. A terminal showing it moves to the session listed next, not out of tmux."""
+    sessions, listed = lineup(snapshot() or [])
+    if sid not in sessions:
+        return
+    order = list(sessions)
+    at = order.index(sid)
+    ring = order[at + 1:] + order[:at][::-1]  # the ones below it, then the ones above, nearest first
+    to = next((s for s in ring if s in listed), ring[0] if ring else "")
+    for client, session, _ in clients():
+        if to and session == sid:
+            switch(client, to)
+    if tmux("kill-session", "-t", sid) is not None:
+        forget(sessions[sid]["name"])
+
+
+def forget(name):
+    """A session you closed yourself gives up its place in the order."""
+    with locked("order"):
+        names = read_order()
+        if name in names:
+            write_names([n for n in names if n != name])
+
+
+# ---------------------------------------------------------------- the strip
+
+MARK = {  # what an agent has to tell you: (colour, sign), as the window list in the bar shows it
+    "working": ("blue", "#{?#{@agent-reel},#{=1:@agent-reel},%s}" % SPIN[0]),
+    "waiting": ("yellow", "●"),
+    "done": ("green", "✓"),
+}
+
+
+def literal(text):
+    """Text that comes out of a tmux format, and off the status bar, as it went in."""
+    return text.replace("#", "####").replace(",", "#,").replace("}", "#}")
+
+
+def strip(panes):
+    """The row of sessions along the bottom of the terminal, as one tmux format.
+
+    The same format serves every terminal. tmux fills in the rest each time it draws
+    the row: which session is yours (the pill; yellow while the prefix is held) and the
+    frame of the spinner. A session without agents is only there for the terminal that
+    is in it. Each session is a range tmux can tell a click on, and so is the note on
+    the right about the ones that are not shown. Returns the row and, apart, the
+    sessions in it (the row refers to them by the option they are kept in)."""
+    sessions, listed = lineup(panes)
+    number = {sid: str(n) for n, sid in enumerate(listed, start=1) if n <= 9}
+    ink = "#{?client_prefix,#[fg=yellow],#[fg=green]}"
+    paper = "#{?client_prefix,#[bg=yellow],#[bg=green]}"
+    out, unlisted, gap, passed = [], [], "  ", not listed
+    for sid, s in sessions.items():
+        states = [a["agent"] for a in s["agents"].values() if a["agent"] in MARK]
+        over = len(states) > 6
+        marks = "".join(" #[fg=%s]%s" % MARK[state] for state in states[:6]) + (" #[fg=brightblack]…" if over else "")
+        inked = "".join(" " + MARK[state][1] for state in states[:6]) + (" …" if over else "")
+        n, name = number.get(sid, ""), literal(s["name"])
+        # The pill holds the name and the marks, in its own ink: their colours would not
+        # show on it. Its round ends are its only padding.
+        # (Styles are spaced, not comma'd: a comma would end the branch of the choice they are in.)
+        pill = (f"#[range=session|{sid} list=focus]{ink}#[bg=default]{CAP[0]}{paper}#[fg=black bold]"
+                f"{n + ' ' if n else ''}{name}{inked}#[bg=default nobold]{ink}{CAP[1]}#[norange list=on default]")
+        # The gap is between sessions, never after the last one a terminal sees: the
+        # rule starts there. A session that is not listed comes with its own gap.
+        if sid in listed:  # as wide as the pill, a space where each round end would be: nothing shifts
+            plain = (f"#[range=session|{sid}] " + (f"#[fg=brightblack]{n} #[fg=default]" if n else "")
+                     + f"{name}{marks} #[norange default]")
+            passed = sid == listed[-1]
+            out.append("#{?#{==:#{session_id},%s},%s,%s}%s" % (sid, pill, plain, "" if passed else gap))
+        else:
+            unlisted.append(sid)
+            pill = (gap if listed else "") + pill if passed else pill + gap
+            out.append("#{?#{==:#{session_id},%s},%s,}" % (sid, pill))
+    text, width = "", "0"   # the note at the right end, and how wide it is for each terminal
+    if unlisted:  # one fewer for the terminal that is in one of them
+        mine = "#{m/r:^[$](%s)$,#{session_id}}" % "|".join(sid[1:] for sid in unlisted)
+        count = len(unlisted)
+        notes = (f" + {count - 1} more " if count > 1 else "", f" + {count} more ")
+        text, width = "#{?%s,%s,%s}" % (mine, *notes), "#{?%s,%d,%d}" % (mine, *map(len, notes))
+    elif panes and panes[0]["show"] == "all" and not all(s["agents"] for s in sessions.values()):
+        text = " − fewer "
+        width = str(len(text))
+    # The sessions sit on a rule, like the windows on the border along the top: two
+    # cells of rule, a space, the sessions, a space, then rule up to the note. tmux
+    # measures the sessions itself (@strip-list), for the terminal it is drawing.
+    room = "#{e|-:#{client_width},#{e|+:#{e|+:4,%s},#{w:#{E:@strip-list}}}}" % width
+    rule = "#{?#{e|>:%s,0},#{R:─,%s},}" % (room, room)
+    row = ("#[align=left]#[fg=brightblack]── #[default]"
+           "#[list=on]#[list=left-marker]#[fg=brightblack]‹#[list=right-marker]#[fg=brightblack]›#[list=on default]"
+           "#{E:@strip-list}#[nolist default] #[fg=brightblack]" + rule
+           + "#[range=user|more]" + text + "#[norange default]")
+    return row, "".join(out)
+
+
+def menu(sid, client="", x=""):
+    """A session's choices, over its name in the bar: rename, close, move.
+
+    tmux only shows a menu whose target is in the session the terminal is showing,
+    so the menu is given the terminal's own window and each choice names the session."""
+    sessions, listed = lineup(snapshot() or [])
+    here = next(((name, window) for name, _, window in clients() if client in ("", name)), None)
+    if sid not in sessions or not here:
+        return
+    shown = [s for s in sessions if s in listed or s == sid]  # the ones a move goes past
+    at = shown.index(sid)
+    tmux("display-menu", "-c", here[0], "-t", here[1], "-M", "-O", "-x", x if x.isdigit() else "0", "-y", "S",
+         "-T", f"#[align=centre] {literal(sessions[sid]['name'])} ",
+         "Rename", "r", script("rename", sid, here[0]),
+         "Close", "x", script("close", sid, here[0]),
+         "",
+         ("-" if at == 0 else "") + "Move left", "h", script("move", "up", sid),
+         ("-" if at == len(shown) - 1 else "") + "Move right", "l", script("move", "down", sid))
+
+
+EDGE = 3    # the windows start this far into the border of a pane: tmux keeps two
+            # cells of border, and pane-border-format in tmux.conf begins with a space
+
+WINDOW_MENU = (    # tmux's own choices for a window (prefix + <); -d: stay with the window you move
+    ("#{?#{>:#{session_windows},1},,-}Swap Left", "l", "swap-window -d -t :-1"),
+    ("#{?#{>:#{session_windows},1},,-}Swap Right", "r", "swap-window -d -t :+1"),
+    ("#{?pane_marked_set,,-}Swap Marked", "s", "swap-window"),
+    (),
+    ("Kill", "X", "kill-window"),
+    ("Respawn", "R", "respawn-window -k"),
+    ("#{?pane_marked,Unmark,Mark}", "m", "select-pane -m"),
+    ("Rename", "n", 'command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" }'),
+    (),
+    ("New After", "w", "new-window -a"),
+    ("New At End", "W", "new-window"),
+)
+
+
+def tap(button, client, x, y):
+    """A click on the edge the windows are on. On a window's name: go there, and with the right
+    button open its choices too (tmux shows a menu only for the window in view).
+    Anywhere else on a border: nothing."""
+    if not (x.isdigit() and y.isdigit()):
+        return
+    x, y = int(x), int(y)
+    here = of_client(client, "#{session_id}", "#{window_id}", "#{status}", "#{status-position}", "#{pane-border-status}")
+    if not here:
+        return
+    sid, window, status, position, edge = here
+    above = 0 if position != "top" or status == "off" else int(status) if status.isdigit() else 1
+    panes = tmux("list-panes", "-t", window, "-F",
+                 "#{?#{@sidebar_pane},0,#{E:@edge-left}}\t#{pane_left}\t#{pane_top}\t#{pane_bottom}") or ""
+    at = None
+    for line in panes.splitlines():
+        shows, left, top, bottom = line.split("\t")
+        if shows == "1" and above + (int(top) - 1 if edge == "top" else int(bottom) + 1) == y:
+            at = int(left) + EDGE
+    if at is None:
+        return
+    fields = ("#{window_index}", "#{window_active}", "#{w:#{T:window-status-format}}",
+              "#{w:#{T:window-status-current-format}}", "#{w:#{window-status-separator}}")
+    for line in (tmux("list-windows", "-t", sid, "-F", "\t".join(fields)) or "").splitlines():
+        index, active, plain, current, gap = line.split("\t")
+        width = int(current if active == "1" else plain)
+        if at <= x < at + width:
+            target = f"{sid}:{index}"
+            if active != "1":
+                tmux("select-window", "-t", target)
+            if button != "3":
+                return
+            items = [part for item in WINDOW_MENU for part in (item or ("",))]
+            tmux("display-menu", "-c", client, "-t", target, "-M", "-O", "-x", str(at),
+                 # under the row, or over it. tmux takes the line a menu ends on, and counts
+                 # lines from below a status line at the top
+                 "-y", str((y + len(WINDOW_MENU) + 3 if edge == "top" else y) - above),
+                 "-T", "#[align=centre]#{window_index}:#{window_name}", *items)
+            return
+        at += width + int(gap)
+
+
+def restrip():
+    """Bring the row of sessions in the bar up to date. One writer at a time, each with
+    its own fresh look at tmux, so the last one to write is never the one that saw less."""
+    with locked("strip"):
+        panes = snapshot()
+        if not panes:
+            return
+        row, entries = strip(panes)
+        for option, value in (("@strip-list", entries), ("@strip", row)):
+            if value != (tmux("show-options", "-gqv", option) or "").rstrip("\n"):
+                tmux("set-option", "-g", option, value)
+
+
+# ---------------------------------------------------------------- the watcher
+
+class Inotify:
+    """Wake up when a file in a folder is written, replaced or removed."""
+
+    def __init__(self, path):
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        self.fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+        if self.fd < 0:
+            raise OSError(ctypes.get_errno(), "inotify_init1")
+        # MODIFY | CLOSE_WRITE | MOVED_TO | CREATE | DELETE
+        if libc.inotify_add_watch(self.fd, os.fsencode(path), 0x2 | 0x8 | 0x80 | 0x100 | 0x200) < 0:
+            err = ctypes.get_errno()
+            os.close(self.fd)
+            raise OSError(err, "inotify_add_watch")
+
+    def wait(self, seconds):
+        ready, _, _ = select.select([self.fd], [], [], max(0, seconds))
+        if ready:
+            self.drain()
+        return bool(ready)
+
+    def drain(self):
+        try:
+            while os.read(self.fd, 65536):
+                pass
+        except OSError:
+            pass
+
+
+def claude_sessions(cache):
+    """{pid: (status, since)} for every interactive Claude Code that is running."""
+    import json
+    live = {}
+    try:
+        names = os.listdir(SESSIONS)
+    except OSError:
+        return live
+    for name in names:
+        pid = name[:-5]
+        if not name.endswith(".json") or not pid.isdigit():
+            continue
+        path = os.path.join(SESSIONS, name)
+        stamp = mtime(path)
+        if cache.get(name, (None, None))[0] != stamp:
+            try:
+                with open(path) as f:
+                    cache[name] = (stamp, json.load(f))
+            except (OSError, ValueError):
+                continue  # caught half-written; the next change picks it up
+        record = cache[name][1]
+        if not isinstance(record, dict) or record.get("kind", "interactive") != "interactive":
+            continue
+        try:
+            os.kill(int(pid), 0)
+        except OSError:
+            continue
+        since = record.get("statusUpdatedAt") or record.get("updatedAt") or 0
+        live[int(pid)] = (str(record.get("status") or "idle"), int(since) // 1000)
+    for name in set(cache) - set(names):
+        del cache[name]
+    return live
+
+
+def terminal_of(pid):
+    for fd in (0, 1, 2):
+        try:
+            path = os.readlink(f"/proc/{pid}/fd/{fd}")
+        except OSError:
+            continue
+        if path.startswith("/dev/pts/"):
+            return path
+    return ""
+
+
+def watched_panes():
+    """Panes you are looking at right now: the active pane of a focused terminal."""
+    out = tmux("list-clients", "-F", "#{client_flags}\t#{pane_id}") or ""
+    looking = set()
+    for line in out.splitlines():
+        flags, _, pane = line.partition("\t")
+        if "focused" in flags.split(","):
+            looking.add(pane)
+    return looking
+
+
+def turn(on, until):
+    """The spinner in the status bar: start it, keep it going, or let it stop.
+
+    A loop inside tmux moves @agent-reel on by one frame every TICK: a few lines of
+    tmux commands in a file that ends by running itself again. No process is started
+    for a frame. The loop only carries on while it is the newest one (@agent-gen) and
+    the time in @agent-turn has not come, and every round of the watcher starts a new
+    one: so there is never more than one, and it ends by itself if the watcher does."""
+    import glob
+    stem = lockfile("spin")[:-5]
+    if not on and until:
+        tmux("set-option", "-gu", "@agent-turn", ";", "set-option", "-gu", "@agent-gen")
+    for old in glob.glob(glob.escape(stem) + "-*.conf"):
+        if not on or time.time() - mtime(old) / 1e9 > 5:  # of a loop that has stopped
+            try:
+                os.unlink(old)
+            except OSError:
+                pass
+    if not on:
+        return
+    gen = str(time.time_ns())
+    path = f"{stem}-{gen}.conf"
+    try:
+        with open(path, "w") as f:
+            f.write('if -F "#{&&:#{==:#{@agent-gen},%s},#{e|>:#{@agent-turn},#{T:@agent-now}}}" {\n'
+                    '  set -gF @agent-reel "#{=-%d:@agent-reel}#{=1:@agent-reel}"\n'
+                    '  run-shell -b -d %s -C "source-file -q \'%s\'"\n'
+                    '}\n' % (gen, len(SPIN) - 1, TICK, path))
+    except OSError:
+        return
+    tmux("set-option", "-g", "@agent-now", "%s", ";",
+         "if-shell", "-F", "#{m/r:^[%s]+$,#{@agent-reel}}" % SPIN, "", f"set-option -g @agent-reel '{SPIN}'", ";",
+         "set-option", "-g", "@agent-turn", str(int(time.time()) + 30), ";",
+         "set-option", "-g", "@agent-gen", gen, ";",
+         "source-file", "-q", path)
+
+
+def sync(live):
+    """Bring every pane's @agent in line. False when tmux is gone, or is another server
+    now: one started again under the old one's name has a watcher of its own."""
+    panes = snapshot()
+    born = (os.environ.get("TMUX", "").split(",") + [""])[1]
+    if panes is None or (born and panes and panes[0]["server"] not in ("", born)):
+        return False
+    unique = {p["pane"]: p for p in panes}
+    by_tty = {p["tty"]: p for p in unique.values() if not is_bar(p)}
+    found = {}
+    for pid, (status, since) in sorted(live.items(), key=lambda item: item[1][1]):
+        pane = by_tty.get(terminal_of(pid))
+        if pane:
+            found[pane["pane"]] = (status, since)
+    looking = None
+    changed = False
+    for pane, p in unique.items():
+        before = p["agent"]
+        status, since = found.get(pane, ("", 0))
+        if not status:
+            state = ""
+        elif status == "busy":
+            state = "working"
+        elif status == "waiting":
+            state = "waiting"
+        elif before in ("working", "waiting"):
+            if looking is None:
+                looking = watched_panes()
+            state = "idle" if pane in looking else "done"
+        else:
+            state = before if before in ("done", "idle") else "idle"
+        if state == before:
+            continue
+        changed = True
+        if state:
+            tmux("set-option", "-p", "-t", pane, "@agent", state, ";",
+                 "set-option", "-p", "-t", pane, "@agent_ts", str(since or int(time.time())))
+        else:
+            tmux("set-option", "-pu", "-t", pane, "@agent", ";", "set-option", "-pu", "-t", pane, "@agent_ts")
+        for row in panes:
+            if row["pane"] == pane:
+                row["agent"] = state
+    # The spinner turns while an agent is working and a terminal is there to show it.
+    seen = any(p["attached"] not in ("", "0") for p in panes)
+    turn(seen and any(p["agent"] == "working" for p in panes), panes[0]["turn"] if panes else "")
+    restrip()
+    if changed:
+        nudge_visible(panes)
+    return True
+
+
+def watch():
+    lock = os.open(lockfile("watch"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return  # one is running
+    born = mtime(SELF)
+    cache, last, due, ino = {}, None, 0.0, None
+    while True:
+        if ino is None:
+            try:
+                ino = Inotify(SESSIONS)
+            except OSError:
+                pass  # no Claude has run yet; look again at the next round
+        wait = due - time.monotonic()
+        if ino is None:
+            time.sleep(max(0, min(wait, 2)))
+        elif ino.wait(wait):
+            time.sleep(0.03)  # a change is often two writes
+            ino.drain()
+        live = claude_sessions(cache)
+        if live != last or time.monotonic() >= due:
+            if not sync(live):
+                return
+            last, due = live, time.monotonic() + 10
+        if mtime(SELF) != born:  # this script was updated: carry on as the new one
+            os.close(lock)
+            os.execv(SELF, [SELF, "watch"])
+
+
+# ---------------------------------------------------------------- the sidebar
+
+def cell_width(text):
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+               for c in text)
+
+
+def clip(text, room):
+    if cell_width(text) <= room:
+        return text
+    out, used = "", 0
+    for c in text:
+        w = cell_width(c)
+        if used + w > room - 1:
+            break
+        out, used = out + c, used + w
+    return out + "…" if room > 0 else ""
+
+
+def label(pane):
+    """What an agent is about. Claude Code keeps it in the pane title, after a symbol."""
+    title = re.sub(r"^\W+", "", pane["title"]).strip()
+    return title if title and title != "Claude Code" else pane["cmd"] or "claude"
+
+
+def glyph(state, frame):
+    """(text, colour) for a state. An agent with nothing to tell you has no icon."""
+    if state == "working":
+        return SPIN[frame], "34"
+    if state == "waiting":
+        return "●", "1;33"
+    if state == "done":
+        return "✓", "1;32"
+    return " ", ""
+
+
+class Row:
+    def __init__(self, kind, text, state="", target="", current=False, sid="", number=""):
+        self.kind, self.text, self.state, self.target, self.current = kind, text, state, target, current
+        self.sid = sid        # the session it is, or belongs to
+        self.key = sid        # what tells it from every other card
+        self.number = number  # a session: alt + shift + this. An agent: its window, alt + this
+
+
+def listing(panes, sid, window, show):
+    """(rows, sessions, tally) for someone looking at `window` of session `sid`."""
+    sessions, listed = lineup(panes)
+    number = {s: str(n) for n, s in enumerate(listed, start=1) if n <= 9}
+    rows, tally, hidden = [], {}, 0
+    for s_id, s in sessions.items():
+        here = s_id == sid
+        if s_id not in listed and not here:  # no agent in it, and you are not in it
+            hidden += 1
+            continue
+        agents = list(s["agents"].values())
+        states = [a["agent"] for a in agents]
+        top = next((x for x in ("waiting", "working", "done") if x in states), "")
+        rows.append(Row("session", s["name"], top, s_id, here, s_id, number.get(s_id, "")))
+        for a in agents:
+            tally[a["agent"]] = tally.get(a["agent"], 0) + 1
+            rows.append(Row("agent", label(a), a["agent"], a["pane"], here and a["window"] == window,
+                            s_id, a["windex"] if here else ""))
+    quiet = sum(1 for s_id, s in sessions.items() if not s["agents"] and s_id != sid)
+    if hidden:
+        rows.append(Row("more", f"+ {hidden} without agents"))
+    elif quiet and show == "all":
+        rows.append(Row("more", f"− hide {quiet} without agents"))
+    return rows, sessions, tally
+
+
+class Theme:
+    """The light that passes over a working agent's name, in your Omarchy theme's own
+    greys (plain greys without a theme)."""
+
+    FILES = ("~/.local/state/omarchy/current/theme/colors.toml",
+             "~/.config/omarchy/current/theme/colors.toml")
+
+    def __init__(self):
+        self.stamp = None
+        self.load()
+
+    def load(self):
+        path = next((p for p in map(os.path.expanduser, self.FILES) if os.path.exists(p)), "")
+        stamp = (path, mtime(path))
+        if stamp == self.stamp:
+            return
+        self.stamp, found = stamp, {}
+        try:
+            with open(path) as f:
+                for key, value in re.findall(r'^(\w+)\s*=\s*"#([0-9a-fA-F]{6})"', f.read(), re.M):
+                    found[key] = tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+        except OSError:
+            pass
+        paper = found.get("background", (16, 16, 16))
+        inks = [found.get("foreground", (208, 208, 208)), found.get("bright_foreground", (255, 255, 255))]
+        ink = max(inks, key=lambda c: sum(abs(a - b) for a, b in zip(c, paper)))  # the one that stands out most
+        self.tint = []
+        for k in range(STEPS + 1):
+            t = 0.6 + 0.4 * k / STEPS  # from a grey that still reads easily, to the full ink
+            self.tint.append("38;2;" + ";".join(str(round(p + (i - p) * t)) for p, i in zip(paper, ink)))
+
+        def pick(*names, default):  # the theme's own colour for a job, under whichever name it has
+            return next((found[name] for name in names if name in found), default)
+
+        def mix(a, b, t):
+            return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+        green = pick("green", "color2", default=(152, 190, 152))
+        blue = pick("blue", "color4", default=(140, 170, 200))
+        yellow = pick("yellow", "color3", default=(215, 200, 150))
+        lit = pick("selection", "selection_background", default=mix(paper, ink, 0.14))
+        self.rgb = {  # what the finder's cards are painted with
+            "paper": paper, "bright": pick("bright_foreground", "color15", default=ink),
+            "soft": mix(paper, ink, 0.6),                                  # second-rank text
+            "faint": pick("dark_foreground", default=mix(paper, ink, 0.4)),  # third-rank text
+            "accent": pick("accent", default=green), "blue": blue, "yellow": yellow, "green": green,
+            "sel": lit,                      # the card you are on
+            "button": mix(lit, ink, 0.2),    # a button or a field on that card
+            "key": mix(paper, ink, 0.12),    # a key in the last line
+            "working": mix(paper, blue, 0.16), "waiting": yellow, "done": mix(paper, green, 0.16),  # the state labels
+        }
+
+    def fg(self, name):
+        return "38;2;%d;%d;%d" % self.rgb[name]
+
+    def bg(self, name):
+        return "48;2;%d;%d;%d" % self.rgb[name]
+
+    def shine(self, text, now, bold):
+        """`text` as painted parts, with the light where it is at time `now`."""
+        span = cell_width(text) + 2 * BAND
+        centre = now % SWEEP / (SWEEP * 0.75) * span - BAND
+        parts, x = [], 0
+        for c in text:
+            w = cell_width(c)
+            d = abs(x + w / 2 - centre) / BAND
+            k = round(math.cos(d * math.pi / 2) ** 2 * STEPS) if d < 1 else 0
+            style = ("1;" if bold else "") + self.tint[k]
+            if parts and parts[-1][1] == style:
+                parts[-1] = (parts[-1][0] + c, style)
+            else:
+                parts.append((c, style))
+            x += w
+        return parts
+
+
+class Sidebar:
+    def __init__(self):
+        self.pane = os.environ.get("TMUX_PANE", "")
+        if not self.pane or not sys.stdin.isatty():
+            sys.exit("tmux-sidebar run draws inside its own tmux pane; `tmux-sidebar ensure` starts it")
+        self.start()
+
+    def start(self):
+        self.fd = sys.stdin.fileno()
+        self.born = mtime(SELF)
+        self.me = None
+        self.rows = []
+        self.sessions = {}
+        self.tally = {}
+        self.theme = Theme()
+        self.drag = None       # a session row held with the mouse
+        self.edit = None       # a session's name being changed: its id, the text so far, the cursor
+        self.ask = None        # a session opened up: {"sid", "what": "menu" or "close", "keys", "at"}
+        self.asky = None       # the row that line is drawn on
+        self.spots = []        # the words on it you can click: (first cell, last cell, what it does)
+        self.caret = None      # where the terminal's cursor is shown, when it is
+        self.visible = True
+        self.nav = False
+        self.cursor = 0
+        self.top = 0
+        self.anchor = None
+        self.hits = {}
+        self.shown = {}
+        self.kick = True
+        self.size = (WIDTH, 24)
+        self.saved = None
+
+    # -- terminal
+
+    def open(self):
+        try:
+            with open("/proc/self/comm", "w") as f:
+                f.write(COMM)
+        except OSError:
+            pass
+        self.wake_r, self.wake_w = os.pipe()
+        os.set_blocking(self.wake_r, False)
+        os.set_blocking(self.wake_w, False)
+        signal.set_wakeup_fd(self.wake_w, warn_on_full_buffer=False)
+        for sig in (signal.SIGUSR1, signal.SIGWINCH):
+            signal.signal(sig, lambda *_: None)
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(sig, lambda *_: sys.exit(0))
+        self.saved = termios.tcgetattr(self.fd)
+        tty.setraw(self.fd)
+        # alternate screen, no cursor, mouse clicks, drags and wheel, focus in/out
+        self.write("\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[2J")
+        self.resized()
+
+    def close(self):
+        if self.saved is None:
+            return
+        try:
+            self.write("\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[?25h\x1b[?1049l")
+            termios.tcsetattr(self.fd, termios.TCSADRAIN, self.saved)
+        except (OSError, termios.error):
+            pass
+        self.saved = None
+
+    def write(self, text):
+        data = text.encode()
+        while data:
+            try:
+                data = data[os.write(1, data):]
+            except BlockingIOError:
+                select.select([], [1], [], 1)
+
+    def resized(self):
+        try:
+            self.size = tuple(os.get_terminal_size(self.fd))
+        except OSError:
+            pass
+        self.shown.clear()
+
+    # -- state
+
+    def mark(self):
+        tmux("set-option", "-p", "-t", self.pane, "@sidebar_pane", self.pane, ";",
+             "set-option", "-w", "-t", self.pane, "@sidebar_pid", str(os.getpid()), ";",
+             "set-option", "-w", "-t", self.pane, "@sidebar_tty", os.ttyname(self.fd).removeprefix("/dev/"))
+
+    def poll(self):
+        panes = snapshot()
+        me = next((p for p in panes or [] if p["pane"] == self.pane), None)
+        if me is None or me["on"] == "off":
+            sys.exit(0)
+        mine = by_window(panes)[me["window"]]
+        if all(is_bar(p) for p in mine if p["pane"] != self.pane):  # nothing left to sit beside
+            sys.exit(0)
+        if any(is_bar(p) and int(p["pane"][1:]) < int(self.pane[1:]) for p in mine):  # one is enough
+            sys.exit(0)
+        if not is_bar(me) or me["barpid"] != str(os.getpid()):
+            self.mark()
+        cols = columns(me)
+        if me["width"] != str(cols) and me["zoomed"] != "1":  # tmux stretched it with the window
+            tmux("resize-pane", "-t", self.pane, "-x", str(cols))
+        self.visible = me["wactive"] == "1" and me["attached"] not in ("", "0")
+        nav = me["pactive"] == "1" and me["focus"] == "1"
+        self.me = me
+        self.theme.load()
+        if self.drag and time.monotonic() - self.drag["at"] > 5:  # let go somewhere else
+            self.drag = None
+        self.build(panes)
+        if nav and not self.nav:  # the keyboard just arrived: start on where you are
+            here = [i for i, r in enumerate(self.rows) if r.current]
+            self.cursor = here[-1] if here else 0
+        self.nav = nav
+        self.cursor = max(0, min(self.cursor, len(self.rows) - 1))
+        # The window option names a job the keyboard was brought here for: a name to
+        # type, or a yes or no to closing.
+        task = me["task"] if me["pactive"] == "1" and self.visible else ""
+        what, _, sid = task.partition(" ")
+        if what not in ("rename", "close") or not any(r.kind == "session" and r.sid == sid for r in self.rows):
+            task = ""  # nothing, or about a session that is gone
+        doing = ("rename " + self.edit["sid"] if self.edit else
+                 "close " + self.ask["sid"] if self.ask and self.ask["keys"] else "")
+        if task != doing:
+            if doing:
+                self.edit = self.ask = None
+            if task and what == "rename":
+                name = self.sessions[sid]["name"]
+                self.ask, self.edit = None, {"sid": sid, "text": name, "at": len(name), "left": 0, "x": 0,
+                                             "fresh": True, "note": ""}
+            elif task:
+                self.ask = {"sid": sid, "what": "close", "keys": True, "at": time.monotonic()}
+            elif doing and me["pactive"] == "1" and not nav:  # it ended from outside: give the keyboard back
+                self.leave()
+        if me["task"] and not task:
+            tmux("set-option", "-wqu", "-t", me["window"], "@sidebar_task")
+        if self.ask and not self.ask["keys"]:  # opened with the mouse: it does not wait for ever
+            there = any(r.kind == "session" and r.sid == self.ask["sid"] for r in self.rows)
+            if not there or not self.visible or time.monotonic() - self.ask["at"] > WAIT:
+                self.ask = None
+        if mtime(SELF) != self.born:  # this script was updated: carry on as the new one
+            self.close()
+            os.execv(SELF, [SELF, "run"])
+
+    def build(self, panes):
+        self.rows, self.sessions, self.tally = listing(panes, self.me["sid"], self.me["window"], self.me["show"])
+
+    # -- drawing
+
+    @staticmethod
+    def paint(parts, cols, selected=False):
+        """Styled, padded to exactly `cols` cells."""
+        base = "\x1b[0;7" if selected else "\x1b[0"
+        out, used = "", 0
+        for text, style in parts:
+            text = clip(text, cols - used) if cell_width(text) > cols - used else text
+            used += cell_width(text)
+            out += f"{base}{';' + style if style else ''}m{text}"
+        return out + f"{base}m" + " " * (cols - used) + "\x1b[0m"
+
+    def line(self, row, cols, frame, now, selected):
+        if row.kind == "more":
+            return self.paint([("   ", ""), (row.text, "90")], cols, selected)
+        if row.kind == "session":
+            if self.edit and self.edit["sid"] == row.sid:
+                return self.field(row, cols)
+            icon, colour = glyph(row.state, frame)
+            name = clip(row.text, cols - 6)
+            gap = " " * max(0, cols - 5 - cell_width(name))
+            held = bool(self.drag) and self.drag["moved"] and self.drag["sid"] == row.sid
+            return self.paint([("▎" if row.current else " ", "32"), (row.number or " ", "90"), (" ", ""),
+                               (name, "1" if row.current else ""), (gap, ""), (icon, colour)], cols, selected or held)
+        icon, colour = glyph(row.state, frame)
+        room = cols - 6 - (len(row.number) + 1 if row.number else 0)
+        text = clip(row.text, room)
+        if row.state == "working" and not selected:
+            name = self.theme.shine(text, now, row.current)
+        else:
+            name = [(text, "1" if row.current else "90" if row.state == "idle" else "")]
+        if row.number:  # its window, at the right edge
+            name += [(" " * (room - cell_width(text) + 1), ""), (row.number, "90")]
+        return self.paint([("   ", ""), (icon, colour), (" ", "")] + name, cols, selected)
+
+    def field(self, row, cols):
+        """A session's row while its name is being changed: the name is a line to type on."""
+        e = self.edit
+        room = max(1, cols - 4)  # after the marker, the number and a space; one cell to spare
+        e["left"] = min(e["left"], e["at"])
+        while cell_width(e["text"][e["left"]:e["at"]]) > room - 1:  # keep the cursor in view
+            e["left"] += 1
+        shown = ""
+        for c in e["text"][e["left"]:]:
+            if cell_width(shown + c) > room:
+                break
+            shown += c
+        e["x"] = 3 + cell_width(e["text"][e["left"]:e["at"]])
+        return self.paint([("▎" if row.current else " ", "32"), (row.number or " ", "90"), (" ", ""),
+                           (shown, "1;7" if e["fresh"] else "1;4"), (" " * (room - cell_width(shown)), "4")], cols)
+
+    def opened(self, cols):
+        """The line under a session you opened up: what can be done with it, or the question
+        before it is closed. Notes where its words are, for the mouse."""
+        if self.ask["what"] == "menu":
+            words = [("rename", "4", "rename"), ("close", "4", "close")]
+        else:
+            words = [("close it?", "33", ""), ("yes", "4", "yes"), ("no", "4", "no")]
+        parts, self.spots, x = [("     ", "")], [], 5
+        for text, style, does in words:
+            if does:
+                self.spots.append((x - 1, x + len(text), does))
+            parts += [(text, style), ("   ", "")]
+            x += len(text) + 3
+        return self.paint(parts, cols)
+
+    def holds(self, sid):
+        """What closing a session takes with it, in a few words."""
+        if len(self.sessions) == 1:
+            return "the last one: tmux ends too"
+        states = [a["agent"] for a in self.sessions[sid]["agents"].values()]
+        if not states:
+            return ""
+        busy = states.count("working")
+        return ("1 agent in it" if len(states) == 1 else f"{len(states)} agents in it") + (f", {busy} working" if busy else "")
+
+    def footer(self, cols, frame):
+        """The last lines: what the keys do while the keyboard is here, else a count of the agents."""
+        if self.edit:
+            note = self.edit["note"]
+            return [self.paint([(f" {note}", "33")] if note else [(" ⏎ rename   esc cancel", "90")], cols)]
+        if self.ask and self.ask["what"] == "close" and self.ask["sid"] in self.sessions:
+            holds = self.holds(self.ask["sid"])
+            lines = [(" " + holds, "33")] if holds else []
+            if self.ask["keys"] or self.nav:
+                lines.append((" y close it   n keep it", "90"))
+            if lines:
+                return [self.paint([line], cols) for line in lines]
+        if self.nav:
+            return [self.paint([(keys, "90")], cols) for keys in (" ↑↓  ⏎ go  JK move  esc", " r rename   x close")]
+        parts = [(" ", "")]
+        for state in ("working", "waiting", "done"):
+            if self.tally.get(state):
+                icon, colour = glyph(state, frame)
+                parts += [(icon, colour), (f" {self.tally[state]}   ", "90")]
+        return [self.paint(parts, cols)]
+
+    def draw(self):
+        cols, height = self.size
+        now = time.time()
+        frame = int(now * FPS) % len(SPIN)
+        editing, opened = (next((i for i, r in enumerate(self.rows) if r.kind == "session" and r.sid == on["sid"]), None)
+                           if on else None for on in (self.edit, self.ask))
+        items = []  # rows, with a blank line between sessions when there is room for it
+        roomy = len(self.rows) + sum(r.kind != "agent" for r in self.rows) + (opened is not None) <= height - 2
+        for i, row in enumerate(self.rows):
+            if row.kind != "agent" and items and roomy:
+                items.append(None)
+            items.append(i)
+            if i == opened:
+                items.append("ask")  # the line under a session that was opened up
+        foot = self.footer(cols, frame)
+        area = max(1, height - 2 - len(foot))  # a blank line on top, a blank line and the tally below
+        # Keep the row you are on in view, without fighting the mouse wheel.
+        anchor = self.cursor if self.nav else next((i for i, r in enumerate(self.rows) if r.current), 0)
+        held = editing if editing is not None else opened
+        if held is not None:  # a name being typed, or a session opened up: that stays in view whatever happens
+            at = items.index(held)
+            self.top = max(min(self.top, at), at + (opened is not None) - area + 1)
+        elif anchor != self.anchor and anchor in items:
+            at = items.index(anchor)
+            if at < self.top:
+                self.top = at
+            elif at >= self.top + area:
+                self.top = at - area + 1
+            self.anchor = anchor
+        self.top = max(0, min(self.top, len(items) - area))
+        lines, self.hits, self.asky, caret = [" " * cols], {}, None, None
+        for y, item in enumerate(items[self.top:self.top + area], start=1):
+            if item is None:
+                lines.append(" " * cols)
+            elif item == "ask":
+                self.asky = y
+                lines.append(self.opened(cols))
+            else:
+                self.hits[y] = item
+                selected = self.nav and item == self.cursor and not self.edit and not self.ask
+                lines.append(self.line(self.rows[item], cols, frame, now, selected))
+                if item == editing:
+                    caret = (y, self.edit["x"])
+        lines += [" " * cols] * (height - len(foot) - len(lines))
+        lines += foot
+        self.put(lines, caret)
+
+    def put(self, lines, caret):
+        """Write the lines that changed, and show the cursor at `caret` (row, cell) or hide it."""
+        out = ""
+        for y, text in enumerate(lines[:self.size[1]]):
+            if self.shown.get(y) != text:
+                self.shown[y] = text
+                out += f"\x1b[{y + 1};1H{text}"
+        if caret != self.caret or (caret and out):  # the cursor: on the name being typed, hidden otherwise
+            self.caret = caret
+            out += f"\x1b[{caret[0] + 1};{caret[1] + 1}H\x1b[?25h" if caret else "\x1b[?25l"
+        if out:
+            self.write(f"\x1b[?2026h{out}\x1b[?2026l")
+
+    # -- input
+
+    def under(self, x, y):
+        """The row at a cell of the screen, or None."""
+        return self.rows[self.hits[y]] if y in self.hits else None
+
+    def stops(self):
+        """The rows the keyboard can be on."""
+        return list(range(len(self.rows)))
+
+    def step(self, by):
+        """Move the keyboard `by` rows on; a large number goes to that end."""
+        stops = self.stops()
+        if stops:
+            at = min(range(len(stops)), key=lambda i: abs(stops[i] - self.cursor))
+            self.cursor = stops[max(0, min(len(stops) - 1, at + by))]
+
+    def more(self):
+        """The last row: list the sessions without agents too, or stop listing them."""
+        show()
+        self.kick = True
+
+    def go(self, row):
+        if row.kind == "more":
+            return self.more()
+        if self.nav:
+            self.leave()
+        if not (row.kind == "session" and row.current):
+            tmux("switch-client", "-t", row.target)
+        self.kick = True
+
+    def leave(self):
+        window = self.me["window"]
+        tmux("set-option", "-wqu", "-t", window, "@sidebar_focus")
+        if tmux("last-pane", "-t", window) is None:
+            tmux("select-pane", "-R", "-t", self.pane)
+        self.nav = False
+        self.kick = True
+
+    def mouse(self, button, x, y, down):
+        row = self.under(x, y)
+        if self.ask and down and button < 3:
+            ask = self.ask
+            if y == self.asky:  # on one of its words, or beside them
+                does = next((does for first, last, does in self.spots if first <= x <= last), "")
+                if does == "rename":
+                    self.task("rename", ask["sid"])
+                elif does == "close":
+                    self.ask = dict(ask, what="close", at=time.monotonic())
+                elif does:
+                    if does == "yes":
+                        self.end(ask["sid"])
+                    self.stop()
+                return
+            self.stop()  # a click anywhere else closes it, and still counts as a click
+        if button in (64, 65):  # the wheel
+            self.top += -3 if button == 64 else 3
+        elif button == 2 and not down:  # right click: open the session up, to rename or close it
+            if row and row.sid in self.sessions:
+                self.ask = {"sid": row.sid, "what": "menu", "keys": False, "at": time.monotonic()}
+        elif button == 0 and down:
+            self.drag = None
+            if row and row.kind == "session":  # go there when let go, unless it gets dragged first
+                self.drag = {"sid": row.sid, "over": row.sid, "moved": False, "at": time.monotonic()}
+            elif row:
+                self.go(row)
+        elif button == 32 and self.drag:  # moved with the button held: the session comes along
+            self.drag["at"] = time.monotonic()
+            over = row.sid if row and row.sid else self.drag["over"]
+            if over == self.drag["over"]:
+                return
+            self.drag["over"] = over  # one move per session crossed, however tall it is
+            if over != self.drag["sid"] and over in self.sessions and self.drag["sid"] in self.sessions:
+                ids = list(self.sessions)
+                put(self.sessions, self.drag["sid"], over, ids.index(over) > ids.index(self.drag["sid"]))
+                self.drag["moved"] = True
+                self.poll()
+        elif button == 0 and self.drag:  # let go
+            drag, self.drag = self.drag, None
+            if not drag["moved"] and row and row.kind == "session" and row.sid == drag["sid"]:
+                self.go(row)
+
+    def carry(self, way):
+        """Move the session under the cursor up or down, and stay on it."""
+        row = self.rows[self.cursor]
+        if not row.sid or not shift(snapshot() or [], row.sid, way, self.me["sid"]):
+            return
+        head = next(i for i, r in enumerate(self.rows) if r.kind == "session" and r.sid == row.sid)
+        self.poll()
+        moved = [i for i, r in enumerate(self.rows) if r.kind == "session" and r.sid == row.sid]
+        if moved:
+            self.cursor = min(len(self.rows) - 1, moved[0] + self.cursor - head)
+
+    def task(self, what, sid):
+        """Take the keyboard for a job on a session: a name to type (rename), or a yes or
+        no (close)."""
+        self.ask = None
+        tmux("set-option", "-w", "-t", self.me["window"], "@sidebar_task", f"{what} {sid}", ";",
+             "select-pane", "-t", self.pane)
+        self.poll()
+
+    def end(self, sid):
+        """Close a session. From a process of its own: this sidebar may sit in that session,
+        and goes with it."""
+        subprocess.Popen([SELF, "kill", sid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def stop(self):
+        """Done with the name field, or with the session that was opened up. If the keyboard
+        was brought here for it, it goes back to the pane it came from."""
+        keys = bool(self.edit or (self.ask and self.ask["keys"]))
+        self.edit = self.ask = None
+        self.kick = True
+        if keys:
+            tmux("set-option", "-wqu", "-t", self.me["window"], "@sidebar_task")
+            if not self.nav:
+                self.leave()
+
+    def commit(self):
+        """Give the session the name typed. The field stays open when it cannot have it."""
+        e = self.edit
+        name = re.sub(r"[.:]", "_", e["text"].strip())  # tmux keeps those two for itself
+        old = self.sessions[e["sid"]]["name"] if e["sid"] in self.sessions else ""
+        if not name or not old or name == old:
+            self.stop()
+        elif any(s["name"] == name for s in self.sessions.values()):
+            e["note"] = "that name is taken"
+        elif tmux("rename-session", "-t", e["sid"], "--", name.replace("#", "##")) is None:  # it reads formats
+            e["note"] = "tmux did not take that name"
+        else:
+            remember(snapshot() or [])  # it keeps its place in the list
+            self.stop()
+
+    TYPED = re.compile(rb"\x1b\[<(\d+);(\d+);(\d+)([Mm])|\x1b\[([\d;]*[A-Za-z~])|\x1bO([A-Z])|\x1b([\x20-\x7f])"
+                       rb"|([\x00-\x1f\x7f])|([^\x00-\x1f\x7f]+)")
+
+    def typing(self, data):
+        """Keys while a name is being changed."""
+        for m in self.TYPED.finditer(data):
+            e = self.edit
+            button, x, y, press, csi, ss3, alt, ctrl, text = m.groups()
+            if button is not None:
+                row = self.under(int(x) - 1, int(y) - 1)
+                on_it = row is not None and row.kind == "session" and row.sid == e["sid"]
+                if press == b"M" and int(button) < 3 and not on_it:  # a click elsewhere: the name stays as it was
+                    self.stop()
+                    return self.keys(data[m.start():])
+                continue
+            key = (csi or ss3 or ctrl or b"").decode("ascii", "replace")
+            if alt:  # alt + backspace takes a word, like ctrl + w; alt + anything else is not for here
+                key = "\x17" if alt == b"\x7f" else ""
+            size = len(e["text"])
+            if key in ("\x1b", "\x03"):
+                return self.stop()
+            if key == "\r":
+                self.commit()
+                if not self.edit:
+                    return
+                continue
+            if key == "O":  # the keyboard went elsewhere
+                self.kick = True
+                continue
+            if text is not None:
+                if e["fresh"]:  # the old name was selected: what you type takes its place
+                    e["text"], e["at"], size = "", 0, 0
+                new = text.decode("utf-8", "ignore")[:60 - size]
+                e["text"] = e["text"][:e["at"]] + new + e["text"][e["at"]:]
+                e["at"] += len(new)
+            elif key in ("\x7f", "\x08", "3~", "\x04", "\x15") and e["fresh"]:
+                e["text"], e["at"] = "", 0
+            elif key in ("\x7f", "\x08"):
+                e["text"], e["at"] = e["text"][:max(0, e["at"] - 1)] + e["text"][e["at"]:], max(0, e["at"] - 1)
+            elif key in ("3~", "\x04"):
+                e["text"] = e["text"][:e["at"]] + e["text"][e["at"] + 1:]
+            elif key == "\x15":  # ctrl + u: everything before the cursor
+                e["text"], e["at"] = e["text"][e["at"]:], 0
+            elif key == "\x0b":  # ctrl + k: everything after it
+                e["text"] = e["text"][:e["at"]]
+            elif key == "\x17":  # ctrl + w: the word before it
+                cut = e["text"].rfind(" ", 0, len(e["text"][:e["at"]].rstrip())) + 1
+                e["text"], e["at"] = e["text"][:cut] + e["text"][e["at"]:], cut
+            elif key in ("D", "\x02"):
+                e["at"] = 0 if e["fresh"] else max(0, e["at"] - 1)
+            elif key in ("C", "\x06"):
+                e["at"] = size if e["fresh"] else min(size, e["at"] + 1)
+            elif key in ("H", "1~", "7~", "\x01"):
+                e["at"] = 0
+            elif key in ("F", "4~", "8~", "\x05"):
+                e["at"] = size
+            else:
+                continue
+            e["fresh"], e["note"] = False, ""
+
+    def keys(self, data):
+        if self.edit:
+            return self.typing(data)
+        pattern = rb"\x1b\[<(\d+);(\d+);(\d+)([Mm])|\x1b\[([ABIO])|\x1bO([AB])|([\x1b\x03\rjkhlqgGJKrxyYnN.1-9])"
+        for m in re.finditer(pattern, data):
+            button, x, y, press, csi, ss3, key = m.groups()
+            if button is not None:
+                self.mouse(int(button), int(x) - 1, int(y) - 1, press == b"M")
+                if self.edit:
+                    return
+                continue
+            if csi in (b"I", b"O"):  # focus came or went
+                self.kick = True
+                continue
+            key = (csi or ss3 or key).decode()
+            if self.ask:  # a key is the answer: y closes the session, any other leaves it
+                ask = self.ask
+                if ask["what"] == "close" and key in ("y", "Y"):
+                    self.end(ask["sid"])
+                self.stop()
+                return
+            if not self.nav or not self.rows:
+                continue
+            if key in ("A", "k"):
+                self.step(-1)
+            elif key in ("B", "j"):
+                self.step(1)
+            elif key in ("g", "G"):
+                self.step(-10000 if key == "g" else 10000)
+            elif key in ("J", "K"):
+                self.carry("down" if key == "J" else "up")
+            elif key == ".":
+                self.more()
+            elif key in ("r", "x") and self.rows[self.cursor].sid:
+                self.task("rename" if key == "r" else "close", self.rows[self.cursor].sid)
+                return self.typing(data[m.end():]) if self.edit else None  # typed after r: the new name
+            elif key.isdigit():
+                row = next((r for r in self.rows if r.kind == "session" and r.number == key), None)
+                if row:
+                    self.go(row)
+            elif key in ("\r", "l"):
+                self.go(self.rows[self.cursor])
+            elif key in ("\x1b", "\x03", "q", "h"):
+                self.leave()
+
+    def loop(self):
+        due = 0.0
+        while True:
+            if self.kick or time.monotonic() >= due:
+                self.kick = False
+                self.poll()
+                due = time.monotonic() + self.every()
+            wait = due - time.monotonic()
+            if self.visible:
+                self.draw()
+                if self.tally.get("working"):  # wake for the next spinner frame
+                    wait = min(wait, 1 / FPS - time.time() % (1 / FPS) + 0.001)
+                if self.ask and not self.ask["keys"]:  # and to put the choices away
+                    wait = min(wait, self.ask["at"] + WAIT - time.monotonic() + 0.05)
+                    self.kick = wait <= 0.05
+            ready, _, _ = select.select([self.fd, self.wake_r], [], [], max(0, wait))
+            if self.wake_r in ready:
+                try:
+                    signals = os.read(self.wake_r, 64)
+                except OSError:
+                    signals = b""
+                if signal.SIGWINCH in signals:
+                    self.resized()
+                self.kick = True
+            if self.fd in ready:
+                self.keys(os.read(self.fd, 4096))
+
+    def every(self):
+        """Seconds between two looks at tmux."""
+        return 3 if self.visible else 60
+
+    def run(self):
+        self.open()
+        try:
+            self.loop()
+        finally:
+            self.close()
+
+
+# ---------------------------------------------------------------- the cards, on a key
+
+def open_cards(client, job, sid):
+    """Open the cards over a terminal's work (the one you touched last, without a name)
+    for one job on a session, `rename` or `close`; the popup closes after. False when
+    it could not be shown. (prefix + s opens the cards from tmux.conf itself, so that
+    this script starts once and not twice. The sizes here are the ones there.)"""
+    import shlex
+    name = client or next((n for n, _, _ in clients()), "")
+    panes, size, _ = (look(name) if name else None) or ([], [], {})
+    sessions = {p["sid"] for p in panes}
+    if not size or sid not in sessions:
+        return False
+    cols, lines = int(size[0]), int(size[1])
+    if cols < 50 or lines < 13:
+        return False  # no room: the rename or the close is asked on tmux's own prompt line
+    width = CARDS if cols >= CARDS + 4 else cols - 4
+    height = min(2 * max(4, len(sessions)) + 7, lines - 4)
+    run = " ".join(map(shlex.quote, (SELF, "pick", name, "find", job, sid)))
+    try:
+        code = subprocess.call(["tmux", "display-popup", "-c", name, "-E", "-b", "rounded", "-s", "bg=terminal,fg=terminal",
+                                "-S", "fg=brightblack", "-T", "#[fg=white dim] sessions ",
+                                "-w", str(width), "-h", str(height), run],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return code == 0
+
+
+LENS = "\uf002"      # the sign on the line you type on (a magnifying glass, from the font)
+URGENT = ("waiting", "working", "done", "idle")  # which of a session's agents its line shows first
+
+
+def spot(query, text, loose=True):
+    """Where `query` is in `text`: (how far from a perfect find, the letters it takes), or
+    None. In one piece if it can be, best at the start, then at the start of a word; else
+    (loose) its letters one by one, in order, wherever they come."""
+    q, t = query.lower(), text.lower()
+    if len(t) != len(text):  # a letter that changes size with its case: leave the case alone
+        q, t = query, text
+    starts = [m.start() for m in re.finditer(re.escape(q), t)]
+    if starts:
+        word = next((i for i in starts if i == 0 or not t[i - 1].isalnum()), None)
+        at = starts[0] if word is None else word
+        return (0 if at == 0 else 1 if word is not None else 2), list(range(at, at + len(q)))
+    if not loose:
+        return None
+    cells, i = [], 0
+    for c in q.replace(" ", ""):
+        i = t.find(c, i)
+        if i < 0:
+            return None
+        cells.append(i)
+        i += 1
+    return 3 + cells[-1] - cells[0] + 1 - len(cells), cells  # the further apart, the worse
+
+
+def lit(parts, cells, how):
+    """Painted parts, with the letters at `cells` (counted along their text) painted `how`
+    on top of what they had: what the search found."""
+    if not cells:
+        return parts
+    cells, out, i = set(cells), [], 0
+    for text, style in parts:
+        for c in text:
+            mine = (style + ";" if style else "") + how if i in cells else style
+            if out and out[-1][1] == mine:
+                out[-1] = (out[-1][0] + c, mine)
+            else:
+                out.append((c, mine))
+            i += 1
+    return out
+
+
+def fit(parts, room):
+    """Painted parts cut to `room` cells, with … where they were cut."""
+    out, used = [], 0
+    for text, style in parts:
+        if used + cell_width(text) > room:
+            if room - used < 1 and out:  # no cell left for the …: it takes the last one written
+                out[-1] = (out[-1][0][:-1] + "…", out[-1][1])
+            else:
+                out.append((clip(text, room - used), style))
+            break
+        out.append((text, style))
+        used += cell_width(text)
+    return out
+
+
+def tilde(path):
+    """A folder as you would write it: ~ for your own."""
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
+
+
+class Finder(Sidebar):
+    """The popup you look a session up in. Every session is a card of two lines: its name
+    and the states its agents are in, then what they are doing. What you type narrows the
+    cards down, by name or by what an agent is doing, and adds cards for what is not a
+    session yet: the projects and folders sesh knows, and the name you typed, to start one.
+    Enter goes to the card that is lit. The colours are worked out from your Omarchy theme."""
+
+    KEYS = [("enter", "go"), ("^r", "rename"), ("^d", "close")]
+
+    def __init__(self, client, job="", sid=""):
+        if not sys.stdin.isatty():
+            sys.exit("tmux-sidebar pick draws inside its own popup; prefix + s opens it")
+        self.pane = ""
+        self.start()
+        self.client = client
+        self.job = (job, sid) if job in ("rename", "close") else None  # opened for this one thing
+        self.nav = True
+        self.fresh = True
+        self.where = {}      # screen row -> the card drawn there
+        self.query = ""
+        self.everyone = []   # a card for every session, in your order
+        self.found = {}      # card -> (how far from perfect; what was found: "name", "number", "path", an agent's pane; where)
+        self.on = None       # the card that is lit
+        self.qx = 0          # the cell after what you typed
+        self.fits = 1        # whole cards in view
+        self.note = ""       # in place of the keys: what is going on, or what went wrong
+        self.folder = None   # where a session you start from here would open
+        self.places = None   # the projects and folders sesh lists: (where from, name, folder), once it has answered
+        self.asked = None    # sesh, asked for them once the cards are on screen: it has answered before you have typed
+
+    def every(self):
+        return 1
+
+    # -- state
+
+    def poll(self):
+        panes, here, rooms = look(self.client) or ([], [], {})
+        if not panes or not here:
+            sys.exit(0)  # tmux has gone, or the terminal this is on
+        self.me = {"sid": here[2], "window": here[3], "pane": here[4], "show": "all"}
+        self.theme.load()
+        if self.drag and time.monotonic() - self.drag["at"] > 5:  # let go somewhere else
+            self.drag = None
+        self.build(panes, rooms)
+        if self.fresh and self.job:  # opened for one session: on its card, with the job under way
+            if self.job[1] not in self.sessions:
+                sys.exit(1)
+            self.on = self.job[1]
+            self.sift()
+            self.task(*self.job)
+        self.fresh = False
+        for on in (self.edit, self.ask):  # about a session that has gone
+            if on and on["sid"] not in self.sessions:
+                self.stop()
+        if self.ask and not self.ask["keys"] and time.monotonic() - self.ask["at"] > WAIT:
+            self.ask = None  # opened with the mouse: it does not wait for ever
+
+    def build(self, panes, rooms):
+        self.sessions, listed = lineup(panes)
+        number = {s: str(n) for n, s in enumerate(listed, start=1) if n <= 9}
+        self.everyone, self.tally = [], {}
+        for sid, s in self.sessions.items():
+            row = Row("session", s["name"], "", sid, sid == self.me["sid"], sid, number.get(sid, ""))
+            row.agents = sorted(s["agents"].values(),
+                                key=lambda a: URGENT.index(a["agent"]) if a["agent"] in URGENT else len(URGENT))
+            row.rooms = rooms.get(sid, [])
+            for a in row.agents:
+                self.tally[a["agent"]] = self.tally.get(a["agent"], 0) + 1
+            self.everyone.append(row)
+        self.sift()
+
+    def match(self, row, query):
+        if not query:
+            return 0, "", []
+        if query == row.number:
+            return -1, "number", []
+        name = spot(query, row.text)
+        if name:
+            return name[0], "name", name[1]
+        for a in row.agents:  # what an agent is doing: in one piece, from the start of a word
+            about = spot(query, label(a), loose=False)
+            if about and about[0] < 2:
+                return 100 + about[0], a["pane"], about[1]
+        return None
+
+    def known(self):
+        """The projects and folders sesh lists. It was asked when the popup opened; this
+        waits for the answer if it is not there yet."""
+        if self.places is None:
+            self.places, seen = [], set()
+            try:
+                import json
+                listed = json.loads(self.asked.communicate(timeout=3)[0] or "[]") or []
+            except (AttributeError, OSError, ValueError, subprocess.TimeoutExpired):
+                listed = []
+            for entry in listed:
+                name, path = str(entry.get("Name") or ""), str(entry.get("Path") or "")
+                if name and path not in seen:  # sesh says a project first, then the same folder from zoxide
+                    seen.add(path)
+                    self.places.append((entry.get("Src"), name, path))
+        return self.places
+
+    def offered(self, query):
+        """Cards for the projects and folders that what you typed finds, the best first. A
+        project is found by its name, a folder by its own name, or by a piece of its path."""
+        taken = {s["name"].lower() for s in self.sessions.values()}
+        hits = []
+        for n, (src, name, path) in enumerate(self.known()):
+            title = name if src == "config" else os.path.basename(path.rstrip("/")) or path
+            if re.sub(r"[.:]", "_", title).lower() in taken:
+                continue  # a session already: its card is among the sessions
+            hit, what = spot(query, title, loose=src == "config"), "name"
+            if not hit:
+                hit, what = spot(query, tilde(path), loose=False), "path"
+            if hit:
+                row = Row("place", title)
+                row.key, row.says, row.path, row.arg = f"place {name}", "project" if src == "config" else "folder", tilde(path), name
+                hits.append((hit[0] + (10 if what == "path" else 0), n, row, what, hit[1]))
+        hits.sort(key=lambda h: h[:2])
+        return [(row, (200 + score, what, cells)) for score, _, row, what, cells in hits[:PLACES]]
+
+    def sift(self):
+        """The cards that what you typed leaves: the sessions it finds, then the projects
+        and folders, then the name itself, to start a session by. The light goes to the
+        best of the sessions, unless it is on a card already; without one, to the card after."""
+        query = self.query.strip()
+        self.found, self.rows = {}, []
+        for row in self.everyone:
+            hit = self.match(row, query)
+            if hit:
+                self.found[row.key] = hit
+                self.rows.append(row)
+        best = min(self.rows, key=lambda r: self.found[r.key][0]).key if self.rows else None
+        if query and not self.job:
+            for row, hit in self.offered(query):
+                self.found[row.key] = hit
+                self.rows.append(row)
+            name = re.sub(r"[.:]", "_", query)  # tmux keeps those two for itself
+            if name.lower() not in {s["name"].lower() for s in self.sessions.values()} | {r.text.lower() for r in self.rows}:
+                row = Row("new", name)
+                row.key, row.says, row.path = "new", "new session", ""
+                self.found["new"] = (300, "", [])
+                self.rows.append(row)
+        if self.on not in self.found and self.rows:
+            if query:
+                self.on = best or self.rows[0].key
+            else:
+                self.on = self.me["sid"] if self.me["sid"] in self.found else self.rows[0].key
+        self.cursor = next((i for i, r in enumerate(self.rows) if r.key == self.on), 0)
+
+    def search(self, text):
+        text = text.lstrip()[:40]
+        if text != self.query:
+            self.query, self.on, self.top, self.anchor = text, None, 0, None
+            self.sift()
+
+    def start_in(self):
+        """The folder a session started from here opens in: the one you are in."""
+        if self.folder is None:
+            self.folder = (tmux("display-message", "-p", "-t", self.me["pane"], "#{pane_current_path}") or "").strip() \
+                or os.path.expanduser("~")
+        return self.folder
+
+    def stops(self):
+        return list(range(len(self.rows)))
+
+    def step(self, by):
+        super().step(by)
+        if self.rows:
+            self.on = self.rows[self.cursor].key
+
+    # -- drawing
+
+    def paint(self, parts, ground=""):
+        """One line of the popup: a spare cell, the parts on `ground` (a background, or
+        none) out to the other side, a spare cell."""
+        inner = self.size[0] - 2
+        base = "\x1b[0;" + ground if ground else "\x1b[0"
+        out, used = "", 0
+        for text, style in parts:
+            if cell_width(text) > inner - used:
+                text = clip(text, inner - used)
+            used += cell_width(text)
+            out += f"{base}{';' + style if style else ''}m{text}"
+        return f"\x1b[0m {out}{base}m{' ' * (inner - used)}\x1b[0m "
+
+    def patch(self, text, fill, style=""):
+        """Words on a round-ended patch of colour: a state, a key, a button."""
+        t = self.theme
+        return [(CAP[0], t.fg(fill)), (text, (style + ";" if style else "") + t.bg(fill)), (CAP[1], t.fg(fill))]
+
+    def prompt(self):
+        """The line you type on."""
+        t = self.theme
+        room = max(1, self.size[0] - 9)
+        shown = self.query
+        while cell_width(shown) > room:  # a long one: its end stays in view
+            shown = shown[1:]
+        self.qx = 6 + cell_width(shown)
+        return self.paint([("  ", ""), (LENS, t.fg("accent")), ("  ", ""),
+                           (shown, "1;" + t.fg("bright")) if self.query else ("Search sessions, agents and folders", t.fg("faint"))])
+
+    def states(self, row, frame):
+        """The round labels on a card: one for each state its agents are in, the one that
+        wants you first. An agent with nothing to tell you has none."""
+        t, parts = self.theme, []
+        ink = {"waiting": "1;" + t.fg("paper"), "working": t.fg("blue"), "done": t.fg("green")}
+        sign = {"waiting": "●", "working": SPIN[frame], "done": "✓"}
+        for state in URGENT[:3]:
+            count = sum(a["agent"] == state for a in row.agents)
+            if count:
+                parts += [(" ", "")] + self.patch(f"{sign[state]} {count} {state}" if count > 1 else f"{sign[state]} {state}",
+                                                  state, ink[state])
+        return parts
+
+    def head(self, row, on, frame):
+        """A card's first line: the session's number and name, and the states of its agents."""
+        t = self.theme
+        what, cells = self.found.get(row.key, (0, "", []))[1:]
+        states = self.states(row, frame)
+        taken = sum(cell_width(text) for text, _ in states)
+        name = clip(row.text, max(4, self.size[0] - 2 - 6 - taken))
+        parts = [("▌" if on else " ", t.fg("accent")), (" ", ""),
+                 (row.number or " ", "1;" + t.fg("accent") if on or what == "number" else t.fg("faint")), ("  ", "")]
+        parts += lit([(name, "1;" + t.fg("accent" if row.current else "bright"))],
+                     [c for c in cells if c < len(name)] if what == "name" else [], "4;" + t.fg("accent"))
+        gap = self.size[0] - 2 - 6 - cell_width(name) - taken
+        return self.paint(parts + [(" " * max(0, gap), "")] + states + [(" ", "")], t.bg("sel") if on else "")
+
+    def tail(self, row, on, now):
+        """A card's second line: what its agents are doing, the one the search found
+        first, or without agents the names of its windows."""
+        t = self.theme
+        what, cells = self.found.get(row.key, (0, "", []))[1:]
+        quiet = t.fg("soft" if on else "faint")
+        parts = []
+        for a in sorted(row.agents, key=lambda a: a["pane"] != what):
+            text = label(a)
+            if a["agent"] == "working" and not on:
+                about = t.shine(text, now, False)
+            else:
+                about = [(text, "" if on else t.fg("soft"))]
+            if a["pane"] == what:
+                about = lit(about, cells, "1;4;" + t.fg("accent"))
+            parts += ([(" · ", quiet)] if parts else []) + about
+        if not row.agents:
+            parts = [(" · ".join(row.rooms), quiet)]
+        return self.paint([("▌" if on else " ", t.fg("accent")), ("    ", "")] + fit(parts, self.size[0] - 2 - 6),
+                          t.bg("sel") if on else "")
+
+    def offer(self, row, on):
+        """The two lines of a card for what is not a session yet: a project or a folder to
+        open as one, or the name you typed, to start one where you are."""
+        t = self.theme
+        what, cells = self.found.get(row.key, (0, "", []))[1:]
+        ground = t.bg("sel") if on else ""
+        edge = ("▌" if on else " ", t.fg("accent"))
+        says = self.patch(row.says, "button" if on else "key", t.fg("soft"))
+        name = clip(row.text, max(4, self.size[0] - 2 - 6 - len(row.says) - 3))
+        gap = self.size[0] - 2 - 6 - cell_width(name) - len(row.says) - 3
+        head = [edge, ("    ", "")] + lit([(name, "" if on else t.fg("soft"))],
+                                          [c for c in cells if c < len(name)] if what == "name" else [], "4;" + t.fg("accent"))
+        lead, path = ("", row.path) if row.path else ("starts in ", tilde(self.start_in()))
+        where, room = (cells if what == "path" else []), self.size[0] - 2 - 6 - len(lead)
+        if len(path) > room > 1:  # a long folder: its end says more than its start
+            lost = len(path) - room + 1
+            path, where = "…" + path[lost:], [c - lost + 1 for c in where if c >= lost]
+        quiet = t.fg("soft" if on else "faint")
+        tail = [edge, ("    ", ""), (lead, quiet)] + fit(lit([(path, quiet)], where, "4;" + t.fg("accent")), max(1, room))
+        return [self.paint(head + [(" " * max(0, gap), "")] + says + [(" ", "")], ground), self.paint(tail, ground)]
+
+    def namefield(self, row):
+        """A card's first line while the session's name is being changed: a round-ended
+        field to type in, where the name was."""
+        t, e = self.theme, self.edit
+        room = max(1, self.size[0] - 2 - 8)
+        e["left"] = min(e["left"], e["at"])
+        while cell_width(e["text"][e["left"]:e["at"]]) > room - 1:  # keep the cursor in view
+            e["left"] += 1
+        shown = ""
+        for c in e["text"][e["left"]:]:
+            if cell_width(shown + c) > room:
+                break
+            shown += c
+        e["x"] = 6 + cell_width(e["text"][e["left"]:e["at"]])
+        return self.paint([("▌", t.fg("accent")), (" ", ""), (row.number or " ", "1;" + t.fg("accent")), (" ", ""),
+                           (CAP[0], t.fg("button")), (shown, "1;7" if e["fresh"] else "1;" + t.bg("button")),
+                           (" " * (room - cell_width(shown)), t.bg("button")), (CAP[1], t.fg("button"))], t.bg("sel"))
+
+    def choices(self):
+        """A card's second line once the session is opened up: round buttons for what can
+        be done with it, or for the answer before it is closed. Notes where they are, for
+        the mouse."""
+        t = self.theme
+        if self.ask["what"] == "menu":
+            lead, words = [], [("rename", "rename"), ("close", "close")]
+        else:
+            lead, words = [("close it?", "1;" + t.fg("yellow")), ("  ", "")], [("yes", "yes"), ("no", "no")]
+        parts, self.spots = [("▌", t.fg("accent")), ("    ", "")] + lead, []
+        x = 1 + sum(cell_width(text) for text, _ in parts)
+        for text, does in words:
+            self.spots.append((x, x + len(text) + 3, does))
+            parts += self.patch(f" {text} ", "button") + [(" ", "")]
+            x += len(text) + 5
+        return self.paint(parts, t.bg("sel"))
+
+    def wanted(self):
+        """(a note, the keys that do something right now)."""
+        if self.note:
+            return [(self.note, self.theme.fg("yellow"))], []
+        if self.edit:
+            if self.edit["note"]:
+                return [(self.edit["note"], self.theme.fg("yellow"))], []
+            return [], [("enter", "rename"), ("esc", "cancel")]
+        if self.ask and self.ask["what"] == "close" and self.ask["sid"] in self.sessions:
+            holds = self.holds(self.ask["sid"])
+            return ([(holds, self.theme.fg("yellow")), ("   ", "")] if holds else []), [("y", "close it"), ("n", "keep it")]
+        row = self.rows[self.cursor] if self.cursor < len(self.rows) else None
+        if row and row.kind != "session":
+            return [], [("enter", "open it" if row.kind == "place" else "start it")]
+        return [], self.KEYS
+
+    def hints(self, room):
+        """The last line: the keys that do something right now, as round labels."""
+        t = self.theme
+        lead, keys = self.wanted()
+        parts, used = list(lead), sum(cell_width(text) for text, _ in lead)
+        for key, does in keys:  # as many as fit, the first ones first
+            width = cell_width(key) + 2 + (cell_width(does) + 1 if does else 0) + 2
+            if used + width > room:
+                break
+            parts += self.patch(key, "key") + [(" " + does if does else "", t.fg("faint")), ("  ", "")]
+            used += width
+        return parts
+
+    def draw(self):
+        cols, height = self.size
+        now = time.time()
+        frame = int(now * FPS) % len(SPIN)
+        rows, busy = self.rows, self.edit or self.ask
+        # a spare line over the one you type on, and one over the keys; they go, and a card
+        # takes their place, where that shows every card, or where fewer than four would fit
+        spare, everyone = (height - 5) // 2, len(self.everyone)
+        roomy = everyone <= spare or (height >= 13 and everyone > spare + 1)
+        head, foot = (3, 2) if roomy else (2, 1)
+        area = max(2, height - head - foot)
+        fits = self.fits = area // 2  # whole cards
+        held = next((i for i, row in enumerate(rows) if busy and row.sid == busy["sid"]), None)
+        if held is not None:  # a name being typed, or a session opened up: that stays in view
+            self.top = max(min(self.top, held), held - fits + 1)
+        elif self.cursor != self.anchor:  # follow the keyboard, without fighting the mouse wheel
+            self.top = min(self.top, self.cursor) if self.cursor < self.top + fits else self.cursor - fits + 1
+            self.anchor = self.cursor
+        self.top = max(0, min(self.top, len(rows) - fits))
+        out = [self.paint([])] * (head - 2) + [self.prompt(), self.paint([])]
+        self.where, self.asky, caret = {}, None, None
+        for i in range(self.top, min(len(rows), self.top + fits)):
+            row, y = rows[i], len(out)
+            mine = held == i
+            on = mine or (i == self.cursor and not busy)
+            self.where[y] = self.where[y + 1] = i
+            if row.kind != "session":
+                out += self.offer(row, on)
+                continue
+            if self.edit and mine:
+                out.append(self.namefield(row))
+                caret = (y, self.edit["x"])
+            else:
+                out.append(self.head(row, on, frame))
+            if self.ask and mine:
+                self.asky = y + 1
+                out.append(self.choices())
+            else:
+                out.append(self.tail(row, on, now))
+        if not rows:
+            out.append(self.paint([("     ", ""), ("No session or agent by that name", self.theme.fg("faint"))]))
+        out += [self.paint([])] * (height - 1 - len(out))
+        more = f"{self.top + 1}–{min(len(rows), self.top + fits)} of {len(rows)}" if len(rows) > fits and not busy else ""
+        keys = self.hints(cols - 6 - (len(more) + 2 if more else 0))
+        gap = cols - 6 - sum(cell_width(text) for text, _ in keys) - len(more)
+        out.append(self.paint([("  ", "")] + keys + [(" " * max(0, gap), ""), (more, self.theme.fg("faint"))]))
+        if not busy:
+            caret = (head - 2, self.qx)  # the cursor waits on the line you type on
+        self.put(out, caret)
+        if self.asked is None and self.places is None and not self.job:
+            try:
+                self.asked = subprocess.Popen(["sesh", "list", "-c", "-z", "-d", "--json"], stdin=subprocess.DEVNULL,
+                                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            except OSError:
+                self.places = []  # no sesh here: sessions only
+
+    # -- input
+
+    def under(self, x, y):
+        return self.rows[self.where[y]] if y in self.where else None
+
+    def mouse(self, button, x, y, down):
+        if button in (64, 65):  # the wheel: a card at a time
+            self.top += -1 if button == 64 else 1
+        else:
+            super().mouse(button, x, y, down)
+
+    def go(self, row):
+        if row.kind == "place":
+            return self.connect(row)
+        if row.kind == "new":
+            return self.create(row.text)
+        what = self.found.get(row.key, (0, "", []))[1]
+        if what.startswith("%"):  # it was an agent that the search found: to that agent
+            tmux("switch-client", "-c", self.client, "-t", what)
+        elif not row.current:
+            tmux("switch-client", "-c", self.client, "-t", row.sid)
+        sys.exit(0)
+
+    def connect(self, row):
+        """Open a project or a folder as a session and go there. sesh does it, with
+        whatever it is set to start in that project."""
+        self.note = f"opening {row.text}…"
+        self.draw()
+        try:
+            done = subprocess.run(["sesh", "connect", row.arg], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, text=True, timeout=30)
+            wrong = "" if done.returncode == 0 else (done.stderr.strip().splitlines() or ["sesh could not open it"])[-1]
+        except (OSError, subprocess.TimeoutExpired):
+            wrong = "sesh did not answer"
+        if not wrong:
+            sys.exit(0)
+        self.note, self.kick = wrong, True
+
+    def create(self, name):
+        """Start a session by the name you typed, in the folder you are in, and go there."""
+        made = tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", name, "-c", self.start_in())
+        if not made:
+            self.note, self.kick = "tmux did not take that name", True
+            return
+        tmux("switch-client", "-c", self.client, "-t", made.strip())
+        sys.exit(0)
+
+    def leave(self):
+        sys.exit(0)
+
+    def task(self, what, sid):
+        if what == "rename":
+            name = self.sessions[sid]["name"]
+            self.ask, self.edit = None, {"sid": sid, "text": name, "at": len(name), "left": 0, "x": 0,
+                                         "fresh": True, "note": ""}
+        else:
+            self.edit, self.ask = None, {"sid": sid, "what": "close", "keys": True, "at": time.monotonic()}
+        self.kick = True
+
+    def end(self, sid):
+        """Close a session, and wait for it: the cards are on the terminal, not in the session."""
+        try:
+            subprocess.run([SELF, "kill", sid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    def stop(self):
+        self.edit = self.ask = None
+        self.kick = True
+        if self.job:
+            sys.exit(0)  # it was opened for this one thing
+
+    def commit(self):
+        sid = self.edit["sid"]
+        super().commit()
+        if not self.edit:  # it has its new name, which what you typed may not find: start over, on it
+            self.query, self.on = "", sid
+
+    def keys(self, data):
+        if self.edit:
+            return self.typing(data)
+        for m in self.TYPED.finditer(data):
+            button, x, y, press, csi, ss3, alt, ctrl, text = m.groups()
+            if button is not None:
+                self.mouse(int(button), int(x) - 1, int(y) - 1, press == b"M")
+                if self.edit:
+                    return
+                continue
+            if csi in (b"I", b"O"):  # focus came or went
+                self.kick = True
+                continue
+            self.note = ""
+            if self.ask:  # a key is the answer: y closes the session, any other leaves it
+                ask = self.ask
+                if ask["what"] == "close" and (text or b"")[:1] in (b"y", b"Y"):
+                    self.end(ask["sid"])
+                    self.query, self.on = "", None
+                self.stop()
+                return
+            key = (csi or ss3 or ctrl or b"").decode("ascii", "replace")
+            if alt:  # alt + backspace takes a word, like ctrl + w; alt + anything else is not for here
+                key = "\x17" if alt == b"\x7f" else ""
+            row = self.rows[self.cursor] if self.cursor < len(self.rows) else None
+            if text is not None:
+                self.search(self.query + "".join(c for c in text.decode("utf-8", "ignore") if c.isprintable()))
+            elif key in ("\x7f", "\x08"):
+                self.search(self.query[:-1])
+            elif key == "\x15":  # ctrl + u: all of it
+                self.search("")
+            elif key == "\x17":  # ctrl + w: the last word
+                self.search(self.query[:self.query.rstrip().rfind(" ") + 1])
+            elif key in ("A", "Z", "\x10", "\x0b"):  # up, shift + tab, ctrl + p, ctrl + k
+                self.step(-1)
+            elif key in ("B", "\t", "\x0e", "\n"):  # down, tab, ctrl + n, ctrl + j
+                self.step(1)
+            elif key in ("5~", "6~"):  # page up, page down
+                self.step((-1 if key == "5~" else 1) * self.fits)
+            elif key == "\r" and row:
+                self.go(row)
+            elif key in ("\x1b", "\x03", "\x07"):
+                self.leave()
+            elif key == "\x12" and row and row.kind == "session":  # ctrl + r
+                self.task("rename", row.sid)
+                return self.typing(data[m.end():])
+            elif key in ("\x04", "\x18") and row and row.kind == "session":  # ctrl + d, ctrl + x
+                self.task("close", row.sid)
+                return
+
+
+# ---------------------------------------------------------------- saved sessions
+
+def scrub(path):
+    """Take the sidebars out of a tmux-resurrect save, so a restore brings back only
+    your own panes, at the right indexes; `ensure` gives them fresh sidebars after.
+    Run right after the save: it asks tmux which panes are sidebars."""
+    bars = tmux("list-panes", "-a", "-f", "#{==:#{@sidebar_pane},#{pane_id}}",
+                "-F", "#{session_name}\t#{window_index}\t#{pane_index}")
+    gone = {}  # (session, window) -> pane indexes of its sidebars
+    for line in (bars or "").splitlines():
+        session, window, index = line.rsplit("\t", 2)
+        gone.setdefault((session, window), []).append(int(index))
+    if not gone:
+        return
+    with open(path) as f:
+        rows = [line.split("\t") for line in f.read().split("\n")]
+    kept = {}
+    for r in rows:
+        if r[0] == "pane" and len(r) > 10 and r[5].isdigit() and int(r[5]) not in gone.get((r[1], r[2]), []):
+            kept.setdefault((r[1], r[2]), []).append(r)
+    out = []
+    for r in rows:
+        key = (r[1], r[2]) if len(r) > 2 else None
+        if key in gone and r[0] in ("pane", "window"):
+            panes = kept.get(key, [])
+            if not panes:
+                continue  # a window that was only a sidebar
+            if r[0] == "window" and len(r) > 6:
+                r[6] = strip_layout(r[6], set(gone[key]))
+            elif r[0] == "pane" and len(r) > 10 and r[5].isdigit():
+                if int(r[5]) in gone[key]:
+                    continue
+                if not any(p[8] == "1" for p in panes) and r is panes[0]:
+                    r[8] = "1"  # the sidebar had the keyboard; hand it to the first pane
+                r[5] = str(int(r[5]) - sum(1 for i in gone[key] if i < int(r[5])))
+        out.append("\t".join(r))
+    tmp = f"{path}.scrub{os.getpid()}"
+    with open(tmp, "w") as f:
+        f.write("\n".join(out))
+    os.chmod(tmp, os.stat(path).st_mode & 0o777)
+    os.replace(tmp, path)
+
+
+def strip_layout(text, gone):
+    """A window layout (tmux 3.8's JSON form) without the panes whose index is in `gone`."""
+    import json
+    try:
+        doc = json.loads(text)
+        whole = doc["L"]
+        width, height = whole["w"], whole["h"]
+    except (ValueError, KeyError, TypeError):
+        return text  # not a layout this knows how to edit; restore copes with the mismatch
+
+    def leaves(node):
+        return [node] if node.get("t") == "p" else [l for kid in node.get("c", []) for l in leaves(kid)]
+
+    def prune(node):
+        if node.get("t") == "p":
+            return None if node.get("i") in gone else node
+        kids = [k for k in map(prune, node.get("c", [])) if k]
+        if len(kids) < 2:
+            return kids[0] if kids else None
+        node["c"] = kids
+        return node
+
+    def fit(node, w, h, x, y):  # the freed space is shared out in proportion
+        node.update(w=w, h=h, x=x, y=y)
+        kids = node.get("c") or []
+        if not kids or node.get("t") not in ("h", "v"):
+            return
+        size = "w" if node["t"] == "h" else "h"
+        room = node[size] - (len(kids) - 1)  # one cell between neighbours is the border
+        before = sum(k[size] for k in kids) or 1
+        spans = [max(1, k[size] * room // before) for k in kids]
+        spans[-1] += room - sum(spans)
+        for kid, span in zip(kids, spans):
+            fit(kid, span if size == "w" else w, h if size == "w" else span, x, y)
+            x, y = (x + span + 1, y) if size == "w" else (x, y + span + 1)
+
+    first = min((l.get("i", 0) for l in leaves(whole)), default=0)
+    root = prune(whole)
+    if root is None:
+        return text
+    fit(root, width, height, 0, 0)
+    panes = leaves(root)
+    for i, leaf in enumerate(panes, start=first):
+        leaf["i"] = i
+    if panes and not any(l.get("a") for l in panes):
+        panes[0].pop("l", None)
+        panes[0]["a"] = True
+    doc["L"] = root
+    return json.dumps(doc, separators=(",", ":"))
+
+
+# ----------------------------------------------------------------
+
+def main():
+    command, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
+    if command == "run":
+        Sidebar().run()
+    elif command == "pick" and args[1:2] == ["find"] and len(args) in (2, 4):
+        Finder(args[0], *args[2:]).run()
+    elif command == "watch":
+        watch()
+    elif command == "ensure":
+        ensure()
+    elif command == "tidy":
+        ensure(create=False)
+    elif command == "toggle":
+        toggle()
+    elif command == "all":
+        show()
+    elif command == "strip":
+        restrip()
+    elif command == "menu" and args:
+        menu(*args[:3])
+    elif command == "tap" and len(args) == 4:
+        tap(*args)
+    elif command == "focus" and args:
+        focus(args[0])
+    elif command == "next":
+        next_agent(*args[:2])
+    elif command == "go" and args:
+        go(*args[:2])
+    elif command == "step" and len(args) > 1 and args[0] in ("next", "prev"):
+        step(*args[:3])
+    elif command == "move" and len(args) > 1 and args[0] in ("up", "down"):
+        move(*args[:2])
+    elif command == "rename" and args:
+        rename(*args[:2])
+    elif command == "close" and args:
+        ask_close(*args[:2])
+    elif command == "kill" and args:
+        kill(args[0])
+    elif command == "scrub" and args:
+        scrub(args[0])
+    else:
+        sys.exit(__doc__.split("\n\n")[1])
+
+if __name__ == "__main__":
+    main()

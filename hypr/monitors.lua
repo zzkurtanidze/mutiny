@@ -6,7 +6,7 @@
 -- "auto" lets Hyprland pick per display.
 local omarchy_monitor_scale = "auto"
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = omarchy_monitor_scale })
-hl.monitor({ output = "DP-3", mode = "preferred", position = "auto", scale = 1.25 })
+hl.monitor({ output = "DP-3", mode = "preferred", position = "auto", scale = 1 })
 hl.monitor({ output = "DP-2", mode = "preferred", position = "auto", scale = 1.6 })
 hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1.25 })
 
@@ -25,5 +25,6 @@ local omarchy_gdk_scale = 1
 hl.env("GDK_SCALE", tostring(omarchy_gdk_scale))
 
 -- displays app: begin (written by the Displays app; edit there)
+hl.monitor({ output = "HDMI-A-1", mode = "4096x2160@30.00", position = "0x0", scale = 1, transform = 0, vrr = 0 })
 hl.monitor({ output = "eDP-1", mode = "1920x1200@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 0 })
 -- displays app: end

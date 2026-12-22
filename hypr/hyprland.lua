@@ -76,6 +76,34 @@ o.window("^com\\.stremio\\.Stremio$", { idle_inhibit = "focus" })
 -- The "choose a file" window of every app (~/Work/files).
 o.window("^local\\.files\\.pick$", { float = true, center = true, size = { 1080, 680 } })
 
+-- Slack huddle: Slack paints the call at its own size in the top of a see-through
+-- window, so in a tile the border went round a mostly empty box. Floating, the window
+-- is the size Slack asks for and the border sits on it.
+hl.window_rule({
+  name = "slack-huddle",
+  match = { class = "^[Ss]lack$", title = "^Huddle($|[^a-zA-Z].*)" },
+  float = true,
+  center = true,
+})
+-- If Slack only names the window "Huddle ..." after it has opened, the rule above is
+-- too late, so float it then. A lone Slack window is the main one and is left alone.
+-- By then it has the tile's size, so it is given the shape Slack drew the call in
+-- (746 x 356 in a half-screen tile, about 2.1 to 1).
+hl.on("window.title", function(window)
+  if not window or window.floating then return end
+  local title = window.title or ""
+  if title ~= "Huddle" and not title:match("^Huddle[^%a]") then return end
+  local slack = 0
+  for _, other in ipairs(hl.get_windows()) do
+    if other.class == "slack" or other.class == "Slack" then slack = slack + 1 end
+  end
+  if slack < 2 or (window.class ~= "slack" and window.class ~= "Slack") then return end
+  local target = "address:" .. window.address
+  hl.dispatch(hl.dsp.window.float({ action = "enable", window = target }))
+  hl.dispatch(hl.dsp.window.resize({ x = 760, y = 362, window = target }))
+  hl.dispatch(hl.dsp.window.center({ window = target }))
+end)
+
 -- settings app: what is changed there is kept in hypr/settings.lua, loaded last so it wins.
 do
   local ok, err = pcall(dofile, os.getenv("HOME") .. "/.config/hypr/settings.lua")

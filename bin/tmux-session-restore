@@ -1,0 +1,52 @@
+#!/bin/bash
+# tmux-session-restore — bring back the sessions written by tmux-session-save.
+# tmux.conf runs it while the tmux server starts, before anything attaches, so the
+# first `tmux attach` after a reboot lands in the sessions you left. On a config
+# reload sessions already exist and it does nothing.
+
+set -u
+t=$'\t'
+restore=$HOME/.tmux/plugins/tmux-resurrect/scripts/restore.sh
+
+[[ -n ${TMUX:-} ]] || { echo "tmux-session-restore is run by tmux.conf when tmux starts" >&2; exit 1; }
+[[ -z $(tmux list-sessions -F x 2>/dev/null) ]] || exit 0
+
+# Same folder tmux-resurrect saves to.
+dir=$(tmux show-options -gqv @resurrect-dir)
+if [[ -z $dir ]]; then
+  dir=${XDG_DATA_HOME:-$HOME/.local/share}/tmux/resurrect
+  [[ -d $HOME/.tmux/resurrect ]] && dir=$HOME/.tmux/resurrect
+fi
+saved=${dir/#\~/$HOME}/last
+[[ -x $restore && -s $saved ]] || exit 0
+
+tmux set-option -g @session-restoring 1 # tmux-session-save skips while this is set
+trap 'tmux set-option -gu @session-restoring' EXIT
+
+# Nothing is attached yet, so new windows would be 80x24 and split layouts squeezed
+# to fit. Build them at the size they were saved at instead.
+size=$(awk -F'\t' '
+  $1 == "window" && match($7, /"w":[0-9]+,"h":[0-9]+/) {
+    split(substr($7, RSTART, RLENGTH), n, /[^0-9]+/)
+    if (n[2] * n[3] > best) { best = n[2] * n[3]; size = n[2] "x" n[3] }
+  }
+  END { print size }' "$saved")
+[[ -n $size ]] && tmux set-option -g default-size "$size"
+
+timeout 120 "$restore" > /dev/null 2>&1
+
+# tmux-resurrect picks each session's current window and each window's current pane
+# by switching an attached client around. There is none, so set them from the file.
+while IFS=$t read -r session win pane zoomed; do
+  tmux select-pane -t "=$session:$win.$pane"
+  if [[ $zoomed == 1 && $(tmux display-message -p -t "=$session:$win" '#{window_zoomed_flag}') != 1 ]]; then
+    tmux resize-pane -Z -t "=$session:$win.$pane"
+  fi
+done < <(awk -F'\t' -v OFS='\t' '$1 == "pane" && $9 == 1 { print $2, $3, $6, ($5 ~ /Z/) ? 1 : 0 }' "$saved") 2> /dev/null
+
+for flag in - '*'; do # the window you were in before, then the current one
+  while IFS=$t read -r session win; do
+    tmux select-window -t "=$session:$win"
+  done < <(awk -F'\t' -v OFS='\t' -v flag="$flag" '$1 == "window" && index($6, flag) { print $2, $3 }' "$saved") 2> /dev/null
+done
+exit 0

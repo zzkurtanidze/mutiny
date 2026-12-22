@@ -1,0 +1,147 @@
+#!/bin/bash
+# tmux-session-save — write every tmux session to disk so it survives a reboot:
+# windows, panes and their sizes, folders, what each pane was running and the text
+# on screen. tmux-session-restore reads it back when tmux starts.
+#
+#   tmux-session-save                 save now (tmux-save.timer, or by hand)
+#   tmux-session-save --on-shutdown   wait for a shutdown or reboot, save just before it
+#   tmux-session-save --fix FILE      called by tmux-resurrect after it has written FILE
+#
+# tmux-resurrect does the saving. --fix rewrites what it gets wrong: a session with
+# no name or a pane with no title shifts every field after it, and a pane running
+# Claude is saved as plain `claude`, which would open a new conversation instead of
+# the one that was open.
+
+set -u
+resurrect=$HOME/.tmux/plugins/tmux-resurrect
+claude_sessions=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions
+t=$'\t'
+
+save() {
+  tmux has-session 2>/dev/null || return 0                                  # tmux is not running
+  [[ -z $(tmux show-options -gqv @session-restoring) ]] || return 0         # mid-restore, half the sessions exist
+  [[ $(systemctl is-system-running 2>/dev/null) != stopping ]] || return 0  # panes are already being killed
+  tmux run-shell "$resurrect/scripts/save.sh quiet"
+}
+
+# Hold shutdown back (logind allows a few seconds) until the sessions are saved.
+on_shutdown() {
+  if [[ -z ${TMUX_SAVE_INHIBITED:-} ]]; then
+    exec env TMUX_SAVE_INHIBITED=1 systemd-inhibit --what=shutdown --mode=delay \
+      --who=tmux --why='save tmux sessions' "$0" --on-shutdown
+  fi
+  local line
+  while IFS= read -r line; do
+    if [[ $line == *PrepareForShutdown*'(true'* ]]; then
+      save
+      return 0
+    fi
+  done < <(gdbus monitor --system --dest org.freedesktop.login1 --object-path /org/freedesktop/login1)
+  return 1
+}
+
+# Give sessions with an empty name a number, the way tmux names a new one.
+name_unnamed_sessions() {
+  local id name n
+  while IFS=$t read -r id name; do
+    [[ -z ${name#:} ]] || continue
+    n=${id#\$}
+    while tmux has-session -t "=$n" 2>/dev/null; do n=$((n + 1)); done
+    tmux rename-session -t "$id" "$n"
+  done < <(tmux list-sessions -F "#{session_id}$t:#{session_name}")
+}
+
+# Format prefix that sorts sessions least recently used first. Restore creates them
+# in file order, and `tmux attach` picks the newest, so the last one used comes back
+# in front.
+last_used="#{?session_last_attached,#{session_last_attached},0}"
+
+in_group() { [[ $grouped == *"$t$1$t"* ]]; }
+
+# The command to type to get a pane's foreground program back; nothing for an idle shell.
+pane_program() {
+  local shell_pid=$1 fg args sid mode='' i
+  local -a argv=()
+  fg=$(ps -o tpgid= -p "$shell_pid" 2>/dev/null)
+  fg=${fg//[^0-9]/}
+  [[ -n $fg ]] && ((fg > 1 && fg != shell_pid)) || return 0
+  args=$(ps -o args= -p "$fg" 2>/dev/null)
+  args=${args//[$'\t\r\n']/ }
+  if [[ ${args%% *} == claude || ${args%% *} == */claude ]]; then
+    # Reopen the conversation this process has open (Claude Code keeps it in
+    # sessions/<pid>.json). Its own arguments are not replayed: they can hold a prompt.
+    sid=$(jq -r 'select(.kind == "interactive") | .sessionId' "$claude_sessions/$fg.json" 2>/dev/null)
+    [[ $sid =~ ^[0-9a-f-]{36}$ ]] || return 0
+    mapfile -d '' -t argv < "/proc/$fg/cmdline" 2>/dev/null
+    for ((i = 1; i < ${#argv[@]}; i++)); do
+      case ${argv[i]} in
+        --permission-mode) mode=${argv[i + 1]:-} ;;
+        --permission-mode=*) mode=${argv[i]#*=} ;;
+      esac
+    done
+    args="claude --resume $sid"
+    [[ $mode =~ ^[A-Za-z]+$ ]] && args="claude --permission-mode $mode --resume $sid"
+  fi
+  printf '%s' "$args"
+}
+
+pane_lines() {
+  local key session win wactive wflags pane path pactive cmd pid title
+  tmux list-panes -a -F "$last_used$t#{session_name}$t#{window_index}$t#{window_active}$t:#{window_flags}$t#{pane_index}$t:#{pane_current_path}$t#{pane_active}$t:#{pane_current_command}$t#{pane_pid}$t:#{pane_title}" |
+    sort -s -t "$t" -k1,1n |
+    while IFS=$t read -r key session win wactive wflags pane path pactive cmd pid title; do
+      in_group "$session" && continue
+      title=${title#:}
+      title=${title//[$'\t\r\n']/ }
+      [[ -n ${title//[[:space:]]/} ]] || title=$host
+      cmd=${cmd#:}
+      printf 'pane\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t:%s\n' \
+        "$session" "$win" "$wactive" "$wflags" "$pane" "$title" "$path" "$pactive" "${cmd:--}" "$(pane_program "$pid")"
+    done
+}
+
+window_lines() {
+  local session win wactive wflags layout name auto
+  tmux list-windows -a -F "#{session_name}$t#{window_index}$t#{window_active}$t:#{window_flags}$t#{window_layout}$t:#{window_name}" |
+    while IFS=$t read -r session win wactive wflags layout name; do
+      in_group "$session" && continue
+      auto=$(tmux show-options -wqv -t "=$session:$win" automatic-rename 2>/dev/null)
+      printf 'window\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$session" "$win" "${name//[$'\t\r\n']/ }" "$wactive" "$wflags" "$layout" "${auto:-:}"
+    done
+}
+
+state_line() {
+  local -a order=()
+  mapfile -t order < <(tmux list-sessions -F "$last_used$t#{session_name}" | sort -s -t "$t" -k1,1n | cut -f2-)
+  ((${#order[@]})) || return 0
+  printf 'state\t%s\t%s\n' "${order[-1]}" "${order[-2]:-${order[-1]}}"
+}
+
+fix() {
+  local file=$1 tmp grouped host=${HOSTNAME:-$(uname -n)}
+  [[ -f $file ]] || return 0
+  name_unnamed_sessions
+  grouped=$t$(grep '^grouped_session' "$file" | cut -f2 | tr '\n' "$t")
+  tmp=$(mktemp "$file.XXXXXX") || return 0
+  {
+    grep '^grouped_session' "$file"
+    pane_lines
+    window_lines
+    state_line
+  } > "$tmp"
+  # The sidebar in every window is not yours to restore: tmux-sidebar takes it out
+  # of the save (panes renumbered, layouts closed up) and adds it again by itself.
+  [[ -x $HOME/.local/bin/tmux-sidebar ]] && "$HOME/.local/bin/tmux-sidebar" scrub "$tmp"
+  if grep -q '^pane' "$tmp"; then mv "$tmp" "$file"; else rm -f "$tmp"; fi
+}
+
+case ${1:-} in
+  '') save ;;
+  --on-shutdown) on_shutdown ;;
+  --fix) fix "${2:-}" ;;
+  *)
+    echo "usage: tmux-session-save [--on-shutdown | --fix FILE]" >&2
+    exit 2
+    ;;
+esac

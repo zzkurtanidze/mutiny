@@ -99,3 +99,5 @@ hl.animation({ leaf = "workspaces", enabled = true, speed = 4.5, bezier = "smoot
 -- Border gradient stays, but stops spinning (it redrew the screen 60×/s forever).
 hl.animation({ leaf = "borderangle", enabled = false })
 hl.layer_rule({ match = { namespace = "^zzkurtanidze-displays$" }, blur = true, ignore_alpha = 0.5, no_anim = true })
+-- Overview: it does its own moving, and draws its own out-of-focus desk, so nothing is blurred here per frame.
+hl.layer_rule({ match = { namespace = "^zzkurtanidze-overview$" }, no_anim = true })

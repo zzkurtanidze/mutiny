@@ -58,10 +58,10 @@
 -- hl.gesture({ fingers = 3, direction = "right", action = function() hl.dispatch(hl.dsp.focus({ direction = "r" })) end })
 
 -- gestures: begin  (Mac-style touchpad)
--- 3 fingers left/right: switch workspace · 3 up: Stage (Mission Control) · 3 down: close it
+-- 3 fingers left/right: switch workspace · 3 up: overview · 3 down: close it
 hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
-hl.gesture({ fingers = 3, direction = "up", action = function() hl.exec_cmd("omarchy-shell shell toggle zzwong.stage") end })
-hl.gesture({ fingers = 3, direction = "down", action = function() hl.exec_cmd("omarchy-shell shell hide zzwong.stage") end })
+hl.gesture({ fingers = 3, direction = "up", action = function() hl.exec_cmd("omarchy-shell shell toggle zzkurtanidze.overview") end })
+hl.gesture({ fingers = 3, direction = "down", action = function() hl.exec_cmd("omarchy-shell shell hide zzkurtanidze.overview") end })
 -- 4 fingers up: fullscreen the window · 4 down: float/unfloat it
 hl.gesture({ fingers = 4, direction = "up", action = "fullscreen" })
 hl.gesture({ fingers = 4, direction = "down", action = "float" })

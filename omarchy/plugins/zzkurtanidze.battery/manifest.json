@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "zzkurtanidze.battery",
+  "name": "Battery",
+  "version": "1.0.0",
+  "author": "zzkurtanidze",
+  "license": "MIT",
+  "description": "A warning the moment the battery starts to drain.",
+  "kinds": ["service"],
+  "entryPoints": { "service": "Service.qml" }
+}

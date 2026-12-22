@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Pick a project (or any recent folder) and open it as a tmux session.
 command -v sesh >/dev/null || { echo "sesh not installed yet (run ~/restore-staging/setup-system.sh)"; read -r; exit 1; }
+# If tmux is not running yet, start it first: that restores the saved sessions, so
+# they show in the list and picking one attaches to it instead of making it again.
+tmux start-server 2>/dev/null
 choice=$(sesh list --icons -c -t -z | fzf --ansi --reverse --no-sort --prompt '  project › ' \
   --pointer '▎' --header 'enter open · ^x recent folders · ^a all' \
   --color 'bg+:-1,fg+:blue,pointer:blue,prompt:blue,header:bright-black' \
